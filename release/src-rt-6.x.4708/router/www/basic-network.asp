@@ -21,7 +21,7 @@
 <script src="wireless.js?r=@GIT_HASH@"></script>
 <script>
 
-//	<% nvram("dhcp_lease,dhcpd_startip,dhcpd_endip,lan_dhcp,lan_gateway,lan_ipaddr,lan_netmask,lan_proto,lan_state,lan_desc,lan_invert,wl_security_mode,wl_wds_enable,wl_channel,wl_closed,wl_crypto,wl_key,wl_key1,wl_key2,wl_key3,wl_key4,wl_clap_hwaddr,wl_lazywds,wl_mode,wl_net_mode,wl_passphrase,wl_radio,wl_radius_ipaddr,wl_radius_port,wl_ssid,wl_wds,wl_wep_bit,wl_wpa_gtk_rekey,wl_wpa_psk,wl_radius_key,wl_auth,wl_hwaddr,t_features,wl_nbw_cap,wl_nctrlsb,wl_nband,wl_phytype,lan_ifname,lan_stp,cstats_enable,wan_proto,wan_weight,wan_modem_type,wan_modem_pin,wan_modem_dev,wan_modem_init,wan_modem_apn,wan_modem_speed,wan_modem_band,wan_modem_roam,wan_ppp_username,wan_ppp_passwd,wan_ppp_service,wan_l2tp_server_ip,wan_pptp_dhcp,wan_ipaddr,wan_netmask,wan_gateway,wan_pptp_server_ip,wan_ppp_custom,wan_ppp_demand,wan_ppp_idletime,wan_ppp_demand_dnsip,wan_ppp_redialperiod,wan_pppoe_lei,wan_pppoe_lef,wan_mtu_enable,wan_mtu,wan_ppp_mlppp,wan_modem_ipaddr,wan_sta,wan_dns,wan_dns_auto,wan_ifnameX,wan_ckmtd,wan_ck_pause,mwan_num,mwan_cktime,mwan_ckdst,mwan_tune_gc,wan_hilink_ip,wan_status_script,dnscrypt_proxy,dnscrypt_priority,stubby_proxy,stubby_priority,dhcp_moveip,smart_connect_x"); %>
+//	<% nvram("dhcp_lease,dhcpd_startip,dhcpd_endip,lan_dhcp,lan_gateway,lan_ipaddr,lan_netmask,lan_proto,lan_state,lan_desc,lan_invert,lan_ifnames,wl_security_mode,wl_wds_enable,wl_channel,wl_closed,wl_crypto,wl_key,wl_key1,wl_key2,wl_key3,wl_key4,wl_clap_hwaddr,wl_lazywds,wl_mode,wl_net_mode,wl_passphrase,wl_radio,wl_bss_enabled,wl_radius_ipaddr,wl_radius_port,wl_ssid,wl_wds,wl_wep_bit,wl_wpa_gtk_rekey,wl_wpa_psk,wl_radius_key,wl_auth,wl_hwaddr,t_features,wl_nbw_cap,wl_nctrlsb,wl_nband,wl_phytype,lan_ifname,lan_stp,cstats_enable,wan_proto,wan_weight,wan_modem_type,wan_modem_pin,wan_modem_dev,wan_modem_init,wan_modem_apn,wan_modem_speed,wan_modem_band,wan_modem_roam,wan_ppp_username,wan_ppp_passwd,wan_ppp_service,wan_l2tp_server_ip,wan_pptp_dhcp,wan_ipaddr,wan_netmask,wan_gateway,wan_pptp_server_ip,wan_ppp_custom,wan_ppp_demand,wan_ppp_idletime,wan_ppp_demand_dnsip,wan_ppp_redialperiod,wan_pppoe_lei,wan_pppoe_lef,wan_mtu_enable,wan_mtu,wan_ppp_mlppp,wan_modem_ipaddr,wan_sta,wan_dns,wan_dns_auto,wan_ifnameX,wlc_ifname,wan_ckmtd,wan_ck_pause,mwan_num,mwan_cktime,mwan_ckdst,mwan_tune_gc,wan_hilink_ip,wan_status_script,dnscrypt_proxy,dnscrypt_priority,stubby_proxy,stubby_priority,dhcp_moveip,smart_connect_x"); %>
 
 var sta_list = [];
 function refresh_sta_list() {
@@ -1258,7 +1258,6 @@ REMOVE-END */
 		ferror.clear('_wan'+u+'_proto');
 	}
 
-	var wlclnt = 0;
 	for (uidx = 0; uidx < wl_ifaces.length; ++uidx) {
 		if (wl_sunit(uidx) < 0) {
 			u = wl_unit(uidx);
@@ -1293,12 +1292,7 @@ REMOVE-END */
 			    || (wmode == 'psta')
 /* BCMWL6-END */
 			   ) {
-				++wlclnt;
-				if (wlclnt > 1) {
-					ferror.set(b, 'Only one wireless interface can be configured in client mode.', quiet || !ok);
-					ok = 0;
-				}
-				else if (a.value == 'n-only') {
+				if (a.value == 'n-only') {
 					ferror.set(a, 'N-only is not supported in wireless client modes, use Auto.', quiet || !ok);
 					ok = 0;
 				}
@@ -1571,6 +1565,50 @@ REMOVE-END */
 		}
 	}
 /* USB-END */
+
+	var clients = [];
+	for (uidx = 0; uidx < wl_ifaces.length; ++uidx) {
+		if (wl_sunit(uidx) >= 0) continue;
+		u = wl_unit(uidx);
+		b = E('_f_wl'+u+'_mode');
+		if (!E('_f_wl'+u+'_radio').checked || !/^(sta|wet|psta)$/.test(b.value)) continue;
+		var members = lg.getAllData().filter(function(row) {
+			return (nvram['lan'+(row[0] == 0 ? '' : row[0])+'_ifnames'] || '').split(/\s+/).indexOf(wl_ifaces[uidx][0]) >= 0;
+		});
+		var hasVifs = wl_ifaces.some(function(iface) {
+			return iface[2] == u && iface[3] > 0 && nvram['wl'+iface[1]+'_bss_enabled'] == '1';
+		});
+		clients.push({mode: b.value, physical: true, bridge: members.length == 1 ? 'br'+members[0][0] : '', hasVifs: hasVifs, field: b});
+	}
+	var conflict = wirelessClientConflict(clients);
+	if (conflict) {
+		ferror.set(clients[1].field, conflict, quiet || !ok);
+		ok = 0;
+	}
+	var usedSta = [];
+	for (uidx = 1; uidx <= curr_mwan_num; ++uidx) {
+		u = (uidx > 1) ? uidx : '';
+		a = E('_wan'+u+'_sta');
+		ferror.clear(a);
+		if (E('_wan'+u+'_proto').value == 'disabled') continue;
+		if (a.value && usedSta.indexOf(a.value) >= 0) {
+			ferror.set(a, 'Each WAN must use a different wireless radio.', quiet || !ok);
+			ok = 0;
+		}
+		else if (a.value) {
+			var index = wl_ifidxx(a.value.substr(2));
+			if (usedSta.length && index >= 0 && nvram.wlc_ifname != wl_ifaces[index][0] &&
+			    !clients.some(function(client) { return client.field.id == '_f_'+a.value+'_mode' && client.bridge; })) {
+				ferror.set(a, 'Assign this radio to a LAN in Advanced / VLAN before using it as an additional wireless WAN.', quiet || !ok);
+				ok = 0;
+			}
+			usedSta.push(a.value);
+		}
+		else if (curr_mwan_num > 1 && !nvram['wan'+u+'_ifnameX'] && !/^(lte|ppp3g)$/.test(E('_wan'+u+'_proto').value)) {
+			ferror.set(a, 'Select a wireless radio or assign an Ethernet interface to this WAN.', quiet || !ok);
+			ok = 0;
+		}
+	}
 
 	return ok;
 }
@@ -1983,7 +2021,7 @@ function earlyInit() {
 	var mwan = E('_mwan_num');
 	for (var uidx = 1; uidx <= MAXWAN_NUM; ++uidx) {
 		var u = (uidx > 1) ? uidx : '';
-		if (nvram['wan'+u+'_ifnameX'].length < 1)
+		if (nvram['wan'+u+'_ifnameX'].length < 1 && sta_list.length <= 1)
 			mwan.options[uidx - 1].disabled = 1;
 	}
 

@@ -102,16 +102,20 @@ static int send_pack(struct in_addr *src_addr, struct in_addr *dst_addr, struct 
 	return err;
 }
 
-int send_arpreq(void)
+int send_arpreq(unsigned int bridge)
 {
 	char *device, *source, *target;
 	char buf[32] = { 0 };
 	char buf2[32] = { 0 };
+	char ifkey[32], ipkey[32];
 	struct ifreq ifr;
 
-	source = nvram_safe_get("lan_ipaddr");
-	target = nvram_safe_get("lan_gateway");
-	device = nvram_safe_get("lan_ifname");
+	source = bridge_nvram_get(bridge, "ipaddr", ipkey, sizeof(ipkey));
+	device = bridge_nvram_get(bridge, "ifname", ifkey, sizeof(ifkey));
+	/* Only br0 has a configured gateway. Announce the address on other bridges. */
+	target = bridge == 0 ? nvram_safe_get("lan_gateway") : source;
+	if (!*device || !*source || !*target || !strcmp(source, "0.0.0.0") || !strcmp(target, "0.0.0.0"))
+		return 0;
 
 #ifdef DEBUG
 	dbg("[%s]: source:[%s] taget:[%s], dev:[%s]\n", __FUNCTION__, source, target, device);

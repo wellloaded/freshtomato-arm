@@ -28,7 +28,7 @@ var lastjiffiestotal = 0, lastjiffiesidle = 0, lastjiffiesusage = 100;
 
 <script>
 
-//	<% nvram("wl_auth,wl_auth_mode,wl_ap_isolate,wl_bss_enabled,wl_channel,wl_closed,wl_corerev,wl_crypto,wl_hwaddr,wl_ifname,wl_key,wl_key1,wl_key2,wl_key3,wl_key4,wl_lazywds,wl_mode,wl_nband,wl_nbw_cap,wl_nctrlsb,wl_net_mode,wl_passphrase,wl_phytype,wl_radio,wl_radius_ipaddr,wl_radius_key,wl_radius_port,wl_security_mode,wl_ssid,wl_vifs,wl_wds,wl_wds_enable,wl_wep_bit,wl_wpa_gtk_rekey,wl_wpa_psk,wl_bss_maxassoc,wl_wme,lan_ifname,lan_ifnames,t_features,wl_macmode,wl_maclist");%>
+//	<% nvram("wl_auth,wl_auth_mode,wl_ap_isolate,wl_bss_enabled,wl_channel,wl_closed,wl_corerev,wl_crypto,wl_hwaddr,wl_ifname,wl_key,wl_key1,wl_key2,wl_key3,wl_key4,wl_lazywds,wl_mode,wl_nband,wl_nbw_cap,wl_nctrlsb,wl_net_mode,wl_passphrase,wl_phytype,wl_radio,wl_radius_ipaddr,wl_radius_key,wl_radius_port,wl_security_mode,wl_ssid,wl_vifs,wl_wds,wl_wds_enable,wl_wep_bit,wl_wpa_gtk_rekey,wl_wpa_psk,wl_bss_maxassoc,wl_wme,lan_ifname,lan_ifnames,wan_proto,wan_sta,mwan_num,wlc_ifname,t_features,wl_macmode,wl_maclist");%>
 
 var cprefix = 'advanced_wlanvifs';
 var vifs_possible = [];
@@ -847,7 +847,7 @@ REMOVE-END */
 
 /* --- verify --- */
 
-	var wlclnt = 0;
+	var clients = [];
 	for (var vidx = 0; vidx < vifs_possible.length; ++vidx) {
 		var u = vifs_possible[vidx][0];
 		if (definedVIFidx(u) < 0)
@@ -893,12 +893,14 @@ REMOVE-END */
 		    (wmode == 'psta') ||
 /* BCMWL6-END */
 		    0) {
-			++wlclnt;
-			if (wlclnt > 1) {
-				ferror.set(b, 'Only one wireless interface can be configured in client mode.', quiet || !ok);
-				ok = 0;
+			if (E('_f_wl'+u+'_radio').checked) {
+				var bridge = vifs_defined[definedVIFidx(u)][11];
+				var hasVifs = vifs_defined.some(function(vif) {
+					return vif[2] == u && vif[3] > 0 && E('_f_wl'+vif[0]+'_radio').checked;
+				});
+				clients.push({mode: wmode, physical: String(u).indexOf('.') < 0, bridge: (nvram['lan'+(bridge == 0 ? '' : bridge)+'_ifname'] || ''), hasVifs: hasVifs, field: b});
 			}
-			else if (a.value == 'n-only') {
+			if (a.value == 'n-only') {
 				ferror.set(a, 'N-only is not supported in wireless client modes, use Auto.', quiet || !ok);
 				ok = 0;
 			}
@@ -1028,6 +1030,37 @@ REMOVE-END */
 		}
 	}
 
+	var assignedSta = [];
+	for (var wan = 1; wan <= nvram.mwan_num; ++wan) {
+		var suffix = wan == 1 ? '' : wan.toString();
+		var sta = nvram['wan'+suffix+'_sta'];
+		if (nvram['wan'+suffix+'_proto'] == 'disabled' || !sta) continue;
+		var field = E('_f_'+sta+'_mode');
+		if (field && (field.value != 'sta' || !E('_f_'+sta+'_radio').checked || assignedSta.indexOf(sta) >= 0)) {
+			ferror.set(field, 'Configure wireless WAN assignments in Basic / Network.', quiet || !ok);
+			ok = 0;
+		}
+		var radio = definedVIFidx(sta.substr(2));
+		if (field && assignedSta.length && radio >= 0 && nvram.wlc_ifname != vifs_defined[radio][1] &&
+		    vifs_defined[radio][11] * 1 == bridgeNone) {
+			ferror.set(field, 'Assign this radio to a LAN in Advanced / VLAN before using it as an additional wireless WAN.', quiet || !ok);
+			ok = 0;
+		}
+		assignedSta.push(sta);
+	}
+	for (var n = 0; n < clients.length; ++n) {
+		if (clients[n].mode == 'sta' && assignedSta.indexOf(clients[n].field.id.replace('_f_', '').replace('_mode', '')) < 0) {
+			ferror.set(clients[n].field, 'Assign this radio to a WAN in Basic / Network.', quiet || !ok);
+			ok = 0;
+		}
+	}
+	var conflict = wirelessClientConflict(clients);
+	if (!conflict && clients.length > 1 && clients[0].mode != 'sta' && nvram.wan_proto != 'disabled')
+		conflict = 'Disable WAN in Basic / Network before using multiple wireless bridge radios.';
+	if (conflict) {
+		ferror.set(clients[1].field, conflict, quiet || !ok);
+		ok = 0;
+	}
 	return ok;
 }
 
@@ -1046,6 +1079,7 @@ function save() {
 		return;
 
 	var a, b, c;
+	var bridgeRadios = 0, oldBridgeRadios = 0;
 	var w, uidx, wmode, sm2, wradio;
 
 	var i, u, vidx, vif;
@@ -1058,9 +1092,9 @@ function save() {
 	for (var i = 0 ; i <= MAX_BRIDGE_ID ; i++) {
 		var j = (i == 0) ? '' : i.toString();
 		fom['lan'+j+'_ifnames'].value = '';
-		var l = nvram['lan'+j+'_ifnames'].split(' ');
+		var l = nvram['lan'+j+'_ifnames'].split(/\s+/);
 		for (var k = 0 ; k < l.length; ++k) {
-			if (l[k].indexOf('vlan') != -1)
+			if (l[k] && wl_ifidx(l[k]) < 0 && !/^wl\d+\.\d+$/.test(l[k]))
 				fom['lan'+j+'_ifnames'].value += l[k]+' ';
 		}
 		fom['lan'+j+'_ifnames'].value = fom['lan'+j+'_ifnames'].value.trim();
@@ -1094,10 +1128,18 @@ REMOVE-END */
 			continue;
 		}
 
-		if (vifs_defined[vif][11]*1 != bridgeNone) {
+		if (E('_f_wl'+u+'_mode').value != 'sta' && vifs_defined[vif][11]*1 != bridgeNone) {
 			var x = (vifs_defined[vif][11] == '0') ? '' : vifs_defined[vif][11].toString();
 			fom['lan'+x+'_ifnames'].value += ' '+vifs_defined[vif][1];
 			fom['lan'+x+'_ifnames'].value = fom['lan'+x+'_ifnames'].value.trim();
+		}
+		else if (E('_f_wl'+u+'_mode').value == 'sta' && u.indexOf('.') < 0) {
+			/* Keep a radio's existing LAN membership for its virtual APs. */
+			for (var bridge = 0; bridge <= MAX_BRIDGE_ID; ++bridge) {
+				var suffix = bridge ? bridge.toString() : '';
+				if ((nvram['lan'+suffix+'_ifnames'] || '').split(/\s+/).indexOf(vifs_defined[vif][1]) >= 0)
+					fom['lan'+suffix+'_ifnames'].value += ' '+vifs_defined[vif][1];
+			}
 		}
 
 /* REMOVE-BEGIN
@@ -1136,6 +1178,8 @@ REMOVE-END */
 
 /* primary VIF */
 		if (u.indexOf('.') < 0) {
+			if (wradio && /^(wet|psta)$/.test(wmode)) ++bridgeRadios;
+			if (nvram['wl'+u+'_radio'] == '1' && /^(wet|psta)$/.test(nvram['wl'+u+'_mode'])) ++oldBridgeRadios;
 			E('_wl'+u+'_nband').value = selectedBand(wl_ifidxx(u));
 
 			a = [];
@@ -1287,6 +1331,9 @@ REMOVE-END */
 	}
 /* BCMWL6-END */
 
+	/* Bridge membership and DNS/DHCP must be rebuilt for the whole LAN. */
+	if (bridgeRadios > 1 || oldBridgeRadios > 1)
+		fom._service.value = '*';
 	do_pre_submit_form(fom);
 
 /* REMOVE-BEGIN
@@ -1297,6 +1344,12 @@ REMOVE-END */
 function earlyInit() {
 
 	for (var mode in wmo) {
+/* RTAC-BEGIN */
+		if (mode == 'sta' || mode == 'wet') continue;
+/* RTAC-END */
+/* BCMWL7-BEGIN */
+		if (mode == 'wet') continue;
+/* BCMWL7-END */
 		wl_modes_available.push([mode, wmo[mode]]);
 	}
 
@@ -1308,11 +1361,8 @@ function earlyInit() {
 
 			for (var i = 0 ; i <= MAX_BRIDGE_ID ; i++) {
 				var j = (i == 0) ? '' : i.toString();
-				var l = nvram['lan'+j+'_ifnames'].split(' ');
-				for (var k = 0 ; k < l.length; k++) {
-					if(l[k].indexOf(wl_ifaces[uidx][0]) != -1)
-						bridged = i;
-				}
+				if (nvram['lan'+j+'_ifnames'].split(/\s+/).indexOf(wl_ifaces[uidx][0]) >= 0)
+					bridged = i;
 			}
 
 			var wlvifs = wl_ifaces[uidx][7].toString();

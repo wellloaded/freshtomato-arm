@@ -373,6 +373,16 @@ get_ifname_by_wlmac(unsigned char *mac, char *name)
 	if (osifname_to_nvifname(os_name, nv_name, sizeof(nv_name)) < 0)
 		return 0;
 
+	/* A wireless WAN may be listed under a LAN solely to initialize its radio. */
+	for (i = 1; i <= mwan_active_num(); i++) {
+		char key[32], ifkey[32];
+		char *sta = wan_nvram_get(i, "sta", key, sizeof(key));
+		if (!strcmp(nv_name, sta)) {
+			ifname = prefix_nvram_get(sta, "ifname", ifkey, sizeof(ifkey));
+			if (*ifname) return ifname;
+		}
+	}
+
 	/* find for lan */
 	for (i = 0; i < WLIFU_MAX_NO_BRIDGE; i++) {
 		get_bridge_nvram_key(i, "ifnames", if_name, sizeof(if_name));

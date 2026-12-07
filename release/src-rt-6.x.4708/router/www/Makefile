@@ -709,22 +709,22 @@ endif
 # Wireless Ethernet Bridge - doesn't work on ARM7
 ifeq ($(TCONFIG_BCM7),y)
  ifneq ($(TCONFIG_BCM714),y)
-	sed -i $(INSTALLDIR)/www/basic-network.asp -e "/BCMWL7-NO-BEGIN/,/BCMWL7-NO-END/d"	# remove on SDK7
+	sed -i $(INSTALLDIR)/www/basic-network.asp $(INSTALLDIR)/www/advanced-wlanvifs.asp -e "/BCMWL7-NO-BEGIN/,/BCMWL7-NO-END/d"	# remove on SDK7
  else
-	sed -i $(INSTALLDIR)/www/basic-network.asp -e "/BCMWL7-BEGIN/,/BCMWL7-END/d"		# remove on SDK714
+	sed -i $(INSTALLDIR)/www/basic-network.asp $(INSTALLDIR)/www/advanced-wlanvifs.asp -e "/BCMWL7-BEGIN/,/BCMWL7-END/d"		# remove on SDK714
  endif
 else
-	sed -i $(INSTALLDIR)/www/basic-network.asp -e "/BCMWL7-BEGIN/,/BCMWL7-END/d"		# remove on RT, RT-N, RT-AC, SDK6
+	sed -i $(INSTALLDIR)/www/basic-network.asp $(INSTALLDIR)/www/advanced-wlanvifs.asp -e "/BCMWL7-BEGIN/,/BCMWL7-END/d"		# remove on RT, RT-N, RT-AC, SDK6
 endif
 # Wireless Client / Wireless Ethernet Bridge - doesn't work on MIPS RT-AC
 ifeq ($(CONFIG_BCMWL6),y)
  ifneq ($(CONFIG_BCMWL6A),y)
-	sed -i $(INSTALLDIR)/www/basic-network.asp -e "/RTAC-NO-BEGIN/,/RTAC-NO-END/d"		# remove on RT-AC
+	sed -i $(INSTALLDIR)/www/basic-network.asp $(INSTALLDIR)/www/advanced-wlanvifs.asp -e "/RTAC-NO-BEGIN/,/RTAC-NO-END/d"		# remove on RT-AC
  else
-	sed -i $(INSTALLDIR)/www/basic-network.asp -e "/RTAC-BEGIN/,/RTAC-END/d"		# remove on SDK6, SDK7, SDK714
+	sed -i $(INSTALLDIR)/www/basic-network.asp $(INSTALLDIR)/www/advanced-wlanvifs.asp -e "/RTAC-BEGIN/,/RTAC-END/d"		# remove on SDK6, SDK7, SDK714
  endif
 else
-	sed -i $(INSTALLDIR)/www/basic-network.asp -e "/RTAC-BEGIN/,/RTAC-END/d"		# remove on RT, RT-N
+	sed -i $(INSTALLDIR)/www/basic-network.asp $(INSTALLDIR)/www/advanced-wlanvifs.asp -e "/RTAC-BEGIN/,/RTAC-END/d"		# remove on RT, RT-N
 endif
 
 # use "--no-check-certificate" in wget if built without stubby

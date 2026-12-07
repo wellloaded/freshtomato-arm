@@ -682,7 +682,7 @@ extern void stop_arpbind(void);
 
 /* arpreq.c */
 #ifdef TCONFIG_BCMWL6
-extern int send_arpreq(void);
+extern int send_arpreq(unsigned int bridge);
 #endif /* TCONFIG_BCMWL6 */
 
 /* mmc.c */
