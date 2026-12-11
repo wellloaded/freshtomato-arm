@@ -792,7 +792,10 @@ void store_wan_if_to_nvram(char *prefix)
 	}
 	else { /* Wireless client as wan */
 		w = prefix_nvram_get(prefix, "sta", tmp, sizeof(tmp));
-		p = prefix_nvram_get(w, "ifname", tmp, sizeof(tmp));
+		p = prefix_nvram_match(w, "mode", "sta", tmp, sizeof(tmp)) &&
+		    prefix_nvram_get_int(w, "radio", tmp, sizeof(tmp)) &&
+		    !prefix_nvram_match(w, "net_mode", "disabled", tmp, sizeof(tmp))
+		    ? prefix_nvram_get(w, "ifname", tmp, sizeof(tmp)) : "";
 	}
 	/* Store interface name to nvram */
 	prefix_nvram_set(prefix, "ifname", p, tmp, sizeof(tmp));

@@ -24,7 +24,7 @@
 
 <script>
 
-//	<% nvram ("t_model_name,vlan0ports,vlan1ports,vlan2ports,vlan3ports,vlan4ports,vlan5ports,vlan6ports,vlan7ports,vlan8ports,vlan9ports,vlan10ports,vlan11ports,vlan12ports,vlan13ports,vlan14ports,vlan15ports,vlan0hwname,vlan1hwname,vlan2hwname,vlan3hwname,vlan4hwname,vlan5hwname,vlan6hwname,vlan7hwname,vlan8hwname,vlan9hwname,vlan10hwname,vlan11hwname,vlan12hwname,vlan13hwname,vlan14hwname,vlan15hwname,wan_ifnameX,wan_proto,wan_sta,wlc_ifname,manual_boot_nv,boardtype,boardflags,lan_ifname,lan_ifnames,vlan0tag,vlan0vid,vlan1vid,vlan2vid,vlan3vid,vlan4vid,vlan5vid,vlan6vid,vlan7vid,vlan8vid,vlan9vid,vlan10vid,vlan11vid,vlan12vid,vlan13vid,vlan14vid,vlan15vid,model,wl_ssid,wl_radio,wl_bss_enabled,wl_net_mode,wl_nband,boardnum,boardrev,trunk_vlan_so,mwan_num,eth_desc");%>
+//	<% nvram ("t_model_name,vlan0ports,vlan1ports,vlan2ports,vlan3ports,vlan4ports,vlan5ports,vlan6ports,vlan7ports,vlan8ports,vlan9ports,vlan10ports,vlan11ports,vlan12ports,vlan13ports,vlan14ports,vlan15ports,vlan0hwname,vlan1hwname,vlan2hwname,vlan3hwname,vlan4hwname,vlan5hwname,vlan6hwname,vlan7hwname,vlan8hwname,vlan9hwname,vlan10hwname,vlan11hwname,vlan12hwname,vlan13hwname,vlan14hwname,vlan15hwname,wan_ifnameX,wan_proto,wan_sta,wlc_ifname,manual_boot_nv,boardtype,boardflags,lan_ifname,lan_ifnames,lan_ipaddr,vlan0tag,vlan0vid,vlan1vid,vlan2vid,vlan3vid,vlan4vid,vlan5vid,vlan6vid,vlan7vid,vlan8vid,vlan9vid,vlan10vid,vlan11vid,vlan12vid,vlan13vid,vlan14vid,vlan15vid,model,wl_ssid,wl_radio,wl_bss_enabled,wl_net_mode,wl_nband,boardnum,boardrev,trunk_vlan_so,mwan_num,eth_desc");%>
 
 var cprefix = 'advanced_vlan';
 var port_vlan_supported = 0;
@@ -936,11 +936,13 @@ function save() {
 		var hasVifs = wl_ifaces.some(function(iface) {
 			return iface[2] == wl_unit(uidx) && iface[3] > 0 && nvram['wl'+iface[1]+'_bss_enabled'] == '1';
 		});
-		clients.push({mode: mode, physical: wl_sunit(uidx) < 0, bridge: nvram[lanPrefix(Number(wlan.value))+'_ifname'] || '', hasVifs: hasVifs, field: wlan});
+		var prefix = lanPrefix(Number(wlan.value));
+		clients.push({mode: mode, physical: wl_sunit(uidx) < 0, bridge: nvram[prefix+'_ifname'] || '',
+		              l2: Number(wlan.value) != 0 && nvram[prefix+'_ipaddr'] == '0.0.0.0', hasVifs: hasVifs, field: wlan});
 	}
-	var conflict = wirelessClientConflict(clients);
+	var conflict = wirelessClientConflict(clients, nvram.wan_proto != 'disabled');
 	if (conflict) {
-		ferror.set(clients[1].field, conflict, 0);
+		ferror.set((clients[1] || clients[0]).field, conflict, 0);
 		return;
 	}
 	var stations = 0;
@@ -957,7 +959,7 @@ function save() {
 		++stations;
 	}
 
-	var i, j, k, p, d, e, v = '';
+	var i, j, p, d, e, v = '';
 	var fom = E('t_fom');
 
 /* MIPSR2P-NO-BEGIN */
@@ -1034,17 +1036,21 @@ function save() {
 REMOVE-END */
 	}
 
-	/* count active WANs / wipe out relevant fields for inactive or just disabled WAN - needed in various places for the proper operation of FW */
-	k = 0;
-	var hasWirelessWan = false;
+	/* Preserve the WAN count and clear slots without an assigned uplink. */
+	var disabledWan = false;
 	for (i = 0; i < MAXWAN_NUM; ++i) {
 		j = wanPrefix(i);
 		var wirelessWan = i < nvram.mwan_num && nvram[j+'_proto'] != 'disabled' && nvram[j+'_sta'];
-		if (wirelessWan) hasWirelessWan = true;
-		if (fom[j+'_ifnameX'].value.length > 1 || wirelessWan ||
-		    (i < nvram.mwan_num && /^(lte|ppp3g)$/.test(nvram[j+'_proto'])))
-			k++;
-		else {
+		var assigned = fom[j+'_ifnameX'].value || wirelessWan || /^(lte|ppp3g)$/.test(nvram[j+'_proto']);
+		if (i < nvram.mwan_num) {
+			if (!assigned || nvram[j+'_proto'] == 'disabled')
+				disabledWan = true;
+			else if (disabledWan) {
+				alert('WANs must be enabled consecutively. Keep an assignment for each preceding WAN or disable the later WAN in Basic / Network.');
+				return;
+			}
+		}
+		if (!assigned) {
 			fom[j+'_iface'].disabled = 0;
 			fom[j+'_iface'].value = '';
 			fom[j+'_ifname'].disabled = 0;
@@ -1055,8 +1061,7 @@ REMOVE-END */
 			fom[j+'_proto'].value = 'disabled';
 		}
 	}
-	//fom.mwan_num.value = (k < 1 ? 1 : k);
-	fom.mwan_num.value = hasWirelessWan ? nvram.mwan_num : 1;
+	fom.mwan_num.value = nvram.mwan_num;
 
 	for (i = 0; i < wl_ifaces.length; ++i) {
 		var wlan = E('_f_bridge_wlan'+i+'_to');
@@ -1086,7 +1091,8 @@ REMOVE-END */
 
 	e = E('footer-msg');
 
-	if (vlg.countWan(0) > 1 || (vlg.countWan(0) == 0 && (!nvram.wan_sta || nvram.wan_proto == 'disabled'))) {
+	if (vlg.countWan(0) > 1 || (vlg.countWan(0) == 0 && nvram.wan_proto != 'disabled' &&
+	    !nvram.wan_sta && !/^(lte|ppp3g)$/.test(nvram.wan_proto))) {
 		e.innerHTML = 'Cannot proceed: one VID must be assigned to WAN.';
 		e.style.display = 'inline-block';
 		setTimeout(

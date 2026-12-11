@@ -367,15 +367,15 @@ function generate_wep(u) {
 }
 
 // Independent bridge uplinks require separate LAN bridges.
-function wirelessClientConflict(clients) {
-	if (clients.length < 2) return '';
+function wirelessClientConflict(clients, routed) {
 	if (clients.some(function(client) { return !client.physical; }))
 		return 'Wireless uplinks must use physical radios.';
-	if (clients.every(function(client) { return client.mode == 'sta'; })) return '';
-	if (clients.some(function(client) { return client.mode == 'sta'; }))
-		return 'Wireless WAN cannot be combined with a wireless bridge.';
+	clients = clients.filter(function(client) { return client.mode != 'sta'; });
 	if (clients.some(function(client) { return client.mode == 'psta' && client.hasVifs; }))
-		return 'Disable virtual interfaces on Media Bridge radios before using multiple wireless bridges.';
+		return 'Disable virtual interfaces on Media Bridge radios.';
+	if (!clients.length) return '';
+	if (routed && clients.some(function(client) { return !client.l2; }))
+		return 'With WAN enabled, assign each wireless bridge radio to a separate secondary LAN with IP address 0.0.0.0 (L2 only).';
 	var bridges = clients.map(function(client) { return client.bridge; });
 	if (bridges.indexOf('') >= 0 || new Set(bridges).size != bridges.length)
 		return 'Assign each wireless bridge radio to a separate LAN bridge.';

@@ -490,9 +490,8 @@ function verifyFields(focused, quiet) {
 	var i;
 	var ok = 1;
 	var a, b, c, d, e;
-	var u, n, uidx, wan_uidx;
+	var u, n, uidx;
 	var wmode, s_mode, sm2, sta_wl;
-	var curr_mwan_num = E('_mwan_num').value;
 	var wanproto = [];
 
 	n = E('_f_lan_state').checked;
@@ -502,6 +501,7 @@ function verifyFields(focused, quiet) {
 	var mwan = E('_mwan_num');
 	if (mwan.options[(mwan.selectedIndex)].disabled)
 		mwan.selectedIndex = 0;
+	var curr_mwan_num = mwan.value;
 
 	var cktime = (E('_mwan_cktime').value == 0);
 	elem.display(PR('_f_mwan_ckdst_1'), !cktime);
@@ -758,42 +758,7 @@ function verifyFields(focused, quiet) {
 		}
 	}
 
-	for (uidx = 0; uidx < wl_ifaces.length; ++uidx) {
-		if (wl_sunit(uidx) < 0) {
-			wmode = E('_f_wl'+wl_unit(uidx)+'_mode').value;
-
-			if ((wmode == 'wet')
-/* BCMWL6-BEGIN */
-			    || (wmode == 'psta')
-/* BCMWL6-END */
-			   ) {
-				E('_mwan_num').value = 1;
-				E('_mwan_cktime').value = 0;
-				elem.display('mwan-title', 'mwan-section', 0);
-				for (wan_uidx = 1; wan_uidx <= MAXWAN_NUM; ++wan_uidx) {
-					u = (wan_uidx > 1) ? wan_uidx : '';
-					vis['_wan'+u+'_proto'] = 0;
-					E('_wan'+u+'_proto').value = 'disabled';
-					wanproto[wan_uidx - 1] = 'disabled';
-					elem.display('wan'+u+'-title', 'sesdiv_wan'+u, 0);
-				}
-				break; /* break the loop! one wlan module is using wireless ethernet bridge or media bridge mode --> hide wan options! */
-			}
-			else { /* not in wireless bridge mode - show wan options */
-				elem.display('mwan-title', 'mwan-section', 1);
-				for (wan_uidx = 1; wan_uidx <= curr_mwan_num; ++wan_uidx) {
-					u = (wan_uidx > 1) ? wan_uidx : '';
-					vis['_wan'+u+'_proto'] = 1;
-					elem.display('wan'+u+'-title', 'sesdiv_wan'+u, 1);
-				}
-			}
-
-		}
-	}
-
 	updateWanProtoOptions();
-	if (!verifyWanProtoOrder(quiet))
-		ok = 0;
 
 	for (uidx = 1; uidx <= MAXWAN_NUM; ++uidx) {
 		u = (uidx > 1) ? uidx : '';
@@ -1034,6 +999,94 @@ function verifyFields(focused, quiet) {
 		}
 	}
 
+	if (typeof(wl_mode_last) == 'undefined')
+		wl_mode_last = [];
+
+	for (uidx = 0; uidx < wl_ifaces.length; ++uidx) {
+		if (wl_sunit(uidx) < 0) {
+			u = wl_unit(uidx);
+			wmode = E('_f_wl'+u+'_mode');
+			if (wmode.value != 'sta')
+				wl_mode_last[u] = wmode.value;
+			wmode.options[0].disabled = 0;
+			wmode.options[1].disabled = 0;
+			wmode.options[2].disabled = 1;
+			wmode.options[3].disabled = 0;
+			wmode.options[4].disabled = 0;
+/* BCMWL6-BEGIN */
+			wmode.options[5].disabled = 0;
+/* BCMWL6-END */
+/* RTNPLUS-NO-BEGIN */
+			s_mode = E('_wl'+u+'_security_mode');
+			s_mode.options[2].disabled = 0;
+			s_mode.options[3].disabled = 0;
+			s_mode.options[4].disabled = 0;
+			s_mode.options[5].disabled = 0;
+/* RTNPLUS-NO-END */
+		}
+	}
+
+	/* first reset all previous 'sta' modes on every WL */
+	for (uidx = 0; uidx < wl_ifaces.length; ++uidx) {
+		if (wl_sunit(uidx) < 0) {
+			u = wl_unit(uidx);
+
+			if (E('_f_wl'+u+'_mode').value == 'sta') {
+				E('_f_wl'+u+'_mode').value = wl_mode_last[u] || 'ap';
+			}
+		}
+	}
+
+	/* then apply new ones (if any) */
+	for (uidx = 1; uidx <= curr_mwan_num; ++uidx) {
+		u = (uidx > 1) ? uidx : '';
+		sta_wl = E('_wan'+u+'_sta').value;
+
+		/* sta_wl: wl0, wl1, wl2 */
+		if (vis['_wan'+u+'_sta'] && sta_wl && E('_f_'+sta_wl+'_radio') && E('_f_'+sta_wl+'_radio').checked) {
+			wmode = E('_f_'+sta_wl+'_mode');
+			wmode.value = 'sta';
+			wmode.options[0].disabled = 1;
+			wmode.options[1].disabled = 1;
+			wmode.options[2].disabled = 0;
+			wmode.options[3].disabled = 1;
+			wmode.options[4].disabled = 1;
+/* BCMWL6-BEGIN */
+			wmode.options[5].disabled = 1;
+/* BCMWL6-END */
+/* RTNPLUS-NO-BEGIN */
+			s_mode = E('_'+sta_wl+'_security_mode');
+			s_mode.options[2].disabled = 1;
+			s_mode.options[3].disabled = 1;
+			s_mode.options[4].disabled = 1;
+			s_mode.options[5].disabled = 1;
+			if (s_mode.options[2].selected || s_mode.options[4].selected)
+				s_mode.options[6].selected = 1;
+
+			if (s_mode.options[3].selected || s_mode.options[5].selected)
+				s_mode.options[7].selected = 1;
+/* RTNPLUS-NO-END */
+		}
+	}
+
+	/* disable unsupported Wireless modes */
+	for (uidx = 0; uidx < wl_ifaces.length; ++uidx) {
+		if (wl_sunit(uidx) < 0) {
+			u = wl_unit(uidx);
+
+			wmode = E('_f_wl'+u+'_mode');
+/* RTAC-BEGIN */
+			wmode.options[2].disabled = 1;
+/* RTAC-END */
+/* RTAC-BEGIN */
+			wmode.options[3].disabled = 1;
+/* RTAC-END */
+/* BCMWL7-BEGIN */
+			wmode.options[3].disabled = 1;
+/* BCMWL7-END */
+		}
+	}
+
 	for (uidx = 0; uidx < wl_ifaces.length; ++uidx) {
 		if (wl_sunit(uidx) < 0) {
 			u = wl_unit(uidx);
@@ -1047,28 +1100,14 @@ function verifyFields(focused, quiet) {
 				wl_vis[uidx]._wl_nbw_cap = nphy || acphy ? 2 : 0;
 				wl_vis[uidx]._f_wl_nband = (bands[uidx].length > 1) ? 2 : 0;
 
-				for (c = 1; c <= curr_mwan_num; ++c) { /* on every WAN */
-					d = (c > 1) ? c : '';
-					sta_wl = E('_wan'+d+'_sta');
-
-					if (sta_wl.value == 'wl'+u) /* 'sta' is set, so change to 'disabled' */
-						sta_wl.value = '';
-
-					for (e = 0; e < sta_wl.options.length; ++e) {
-						if (sta_wl.options[e].value == 'wl'+u)
-							sta_wl.options[e].disabled = 1; /* and disable 'sta' option */
-					}
-				}
 			}
-			else { /* WL is enabled */
-				for (c = 1; c <= curr_mwan_num; ++c) {
-					d = (c > 1) ? c : '';
-					var sta_wl = E('_wan'+d+'_sta');
 
-					for (e = 0; e < sta_wl.options.length; ++e) {
-						if (sta_wl.options[e].value == 'wl'+u)
-							sta_wl.options[e].disabled = 0; /* so enable 'sta' option */
-					}
+			for (c = 1; c <= curr_mwan_num; ++c) {
+				d = (c > 1) ? c : '';
+				sta_wl = E('_wan'+d+'_sta');
+				for (e = 0; e < sta_wl.options.length; ++e) {
+					if (sta_wl.options[e].value == 'wl'+u)
+						sta_wl.options[e].disabled = !E('_f_wl'+u+'_radio').checked;
 				}
 			}
 
@@ -1256,7 +1295,10 @@ REMOVE-END */
 	for (uidx = 1; uidx <= MAXWAN_NUM; ++uidx) {
 		u = (uidx > 1) ? uidx : '';
 		ferror.clear('_wan'+u+'_proto');
+		ferror.clear('_wan'+u+'_sta');
 	}
+	if (!verifyWanProtoOrder(quiet))
+		ok = 0;
 
 	for (uidx = 0; uidx < wl_ifaces.length; ++uidx) {
 		if (wl_sunit(uidx) < 0) {
@@ -1454,98 +1496,6 @@ REMOVE-END */
 		}
 	}
 
-	if (typeof(wl_mode_last) == 'undefined')
-		wl_mode_last = [];
-
-	for (uidx = 0; uidx < wl_ifaces.length; ++uidx) {
-		if (wl_sunit(uidx) < 0) {
-			u = wl_unit(uidx);
-			if (typeof(wl_mode_last[u]) == 'undefined')
-				wl_mode_last[u] = E('_f_wl'+u+'_mode').value;
-
-			wmode = E('_f_wl'+u+'_mode');
-			wmode.options[0].disabled = 0;
-			wmode.options[1].disabled = 0;
-			wmode.options[2].disabled = 1;
-			wmode.options[3].disabled = 0;
-			wmode.options[4].disabled = 0;
-/* BCMWL6-BEGIN */
-			wmode.options[5].disabled = 0;
-/* BCMWL6-END */
-/* RTNPLUS-NO-BEGIN */
-			s_mode = E('_wl'+u+'_security_mode');
-			s_mode.options[2].disabled = 0;
-			s_mode.options[3].disabled = 0;
-			s_mode.options[4].disabled = 0;
-			s_mode.options[5].disabled = 0;
-/* RTNPLUS-NO-END */
-		}
-	}
-
-	/* first reset all previous 'sta' modes on every WL */
-	for (uidx = 0; uidx < wl_ifaces.length; ++uidx) {
-		if (wl_sunit(uidx) < 0) {
-			u = wl_unit(uidx);
-
-			if (E('_f_wl'+u+'_mode').value == 'sta') {
-				if (wl_mode_last[u] != 'sta') /* only if last mode (on loading the page) is not 'sta'! */
-					E('_f_wl'+u+'_mode').value = wl_mode_last[u];
-				else /* reset to the most popular 'ap' mode */
-					E('_f_wl'+u+'_mode').value = 'ap';
-			}
-		}
-	}
-
-	/* then apply new ones (if any) */
-	for (uidx = 1; uidx <= curr_mwan_num; ++uidx) {
-		u = (uidx > 1) ? uidx : '';
-		sta_wl = E('_wan'+u+'_sta').value;
-
-		/* sta_wl: wl0, wl1, wl2 */
-		if (sta_wl != '') {
-			wmode = E('_f_'+sta_wl+'_mode');
-			wmode.value = 'sta';
-			wmode.options[0].disabled = 1;
-			wmode.options[1].disabled = 1;
-			wmode.options[2].disabled = 0;
-			wmode.options[3].disabled = 1;
-			wmode.options[4].disabled = 1;
-/* BCMWL6-BEGIN */
-			wmode.options[5].disabled = 1;
-/* BCMWL6-END */
-/* RTNPLUS-NO-BEGIN */
-			s_mode = E('_'+sta_wl+'_security_mode');
-			s_mode.options[2].disabled = 1;
-			s_mode.options[3].disabled = 1;
-			s_mode.options[4].disabled = 1;
-			s_mode.options[5].disabled = 1;
-			if (s_mode.options[2].selected || s_mode.options[4].selected)
-				s_mode.options[6].selected = 1;
-
-			if (s_mode.options[3].selected || s_mode.options[5].selected)
-				s_mode.options[7].selected = 1;
-/* RTNPLUS-NO-END */
-		}
-	}
-
-	/* disable unsupported Wireless modes */
-	for (uidx = 0; uidx < wl_ifaces.length; ++uidx) {
-		if (wl_sunit(uidx) < 0) {
-			u = wl_unit(uidx);
-
-			wmode = E('_f_wl'+u+'_mode');
-/* RTAC-BEGIN */
-			wmode.options[2].disabled = 1;
-/* RTAC-END */
-/* RTAC-BEGIN */
-			wmode.options[3].disabled = 1;
-/* RTAC-END */
-/* BCMWL7-BEGIN */
-			wmode.options[3].disabled = 1;
-/* BCMWL7-END */
-		}
-	}
-
 	if (curr_mwan_num == 1) {
 		elem.display(PR('_wan_weight'), 0);
 		E('_wan_weight').disabled = 1;
@@ -1573,25 +1523,30 @@ REMOVE-END */
 		b = E('_f_wl'+u+'_mode');
 		if (!E('_f_wl'+u+'_radio').checked || !/^(sta|wet|psta)$/.test(b.value)) continue;
 		var members = lg.getAllData().filter(function(row) {
-			return (nvram['lan'+(row[0] == 0 ? '' : row[0])+'_ifnames'] || '').split(/\s+/).indexOf(wl_ifaces[uidx][0]) >= 0;
+			var ifnames = (nvram['lan'+(row[0] == 0 ? '' : row[0])+'_ifnames'] || '').split(/\s+/);
+			return ifnames.indexOf(wl_ifaces[uidx][0]) >= 0 || ifnames.indexOf('wl'+u) >= 0;
 		});
 		var hasVifs = wl_ifaces.some(function(iface) {
 			return iface[2] == u && iface[3] > 0 && nvram['wl'+iface[1]+'_bss_enabled'] == '1';
 		});
-		clients.push({mode: b.value, physical: true, bridge: members.length == 1 ? 'br'+members[0][0] : '', hasVifs: hasVifs, field: b});
+		clients.push({mode: b.value, physical: true, bridge: members.length == 1 ? 'br'+members[0][0] : '',
+		              l2: members.length == 1 && members[0][0] != 0 && members[0][2] == '0.0.0.0', hasVifs: hasVifs, field: b});
 	}
-	var conflict = wirelessClientConflict(clients);
+	var conflict = wirelessClientConflict(clients, E('_wan_proto').value != 'disabled');
 	if (conflict) {
-		ferror.set(clients[1].field, conflict, quiet || !ok);
+		ferror.set((clients[1] || clients[0]).field, conflict, quiet || !ok);
 		ok = 0;
 	}
 	var usedSta = [];
 	for (uidx = 1; uidx <= curr_mwan_num; ++uidx) {
 		u = (uidx > 1) ? uidx : '';
 		a = E('_wan'+u+'_sta');
-		ferror.clear(a);
 		if (E('_wan'+u+'_proto').value == 'disabled') continue;
-		if (a.value && usedSta.indexOf(a.value) >= 0) {
+		if (a.value && (!E('_f_'+a.value+'_mode') || E('_f_'+a.value+'_mode').value != 'sta')) {
+			ferror.set(a, 'Enable the selected wireless radio or choose another WAN interface.', quiet || !ok);
+			ok = 0;
+		}
+		else if (a.value && usedSta.indexOf(a.value) >= 0) {
 			ferror.set(a, 'Each WAN must use a different wireless radio.', quiet || !ok);
 			ok = 0;
 		}
@@ -1604,7 +1559,8 @@ REMOVE-END */
 			}
 			usedSta.push(a.value);
 		}
-		else if (curr_mwan_num > 1 && !nvram['wan'+u+'_ifnameX'] && !/^(lte|ppp3g)$/.test(E('_wan'+u+'_proto').value)) {
+		else if ((curr_mwan_num > 1 || clients.length) && !nvram['wan'+u+'_ifnameX'] &&
+		         !/^(lte|ppp3g)$/.test(E('_wan'+u+'_proto').value)) {
 			ferror.set(a, 'Select a wireless radio or assign an Ethernet interface to this WAN.', quiet || !ok);
 			ok = 0;
 		}
@@ -1636,13 +1592,13 @@ function save() {
 
 	var a, b, c, d, e;
 	var i, j;
-	var u, uidx, wan_uidx, wmode, sm2, wradio;
-	var curr_mwan_num = E('_mwan_num').value;
+	var u, uidx, wmode, sm2, wradio;
 	var s = '';
 
 	if (!verifyFields(null, 0))
 		return;
 
+	var curr_mwan_num = E('_mwan_num').value;
 	var fom = E('t_fom');
 
 /* RTNPLUS-BEGIN */
@@ -1686,18 +1642,6 @@ function save() {
 			else
 				E('_wl'+u+'_mode').value = wmode;
 
-			if ((wmode == 'wet')
-/* BCMWL6-BEGIN */
-			    || (wmode == 'psta')
-/* BCMWL6-END */
-			   ) {
-				for (wan_uidx = 1; wan_uidx <= MAXWAN_NUM; ++wan_uidx) {
-					d = (wan_uidx > 1) ? wan_uidx : '';
-					E('_wan'+d+'_proto').disabled = 0;
-					E('_wan'+d+'_proto').value = 'disabled';
-				}
-			}
-
 			a = [];
 			for (i = 0; i < 10; ++i) a.push(E('_f_wl'+u+'_wds_'+i).value);
 			E('_wl'+u+'_wds').value = joinAddr(a);
@@ -1715,6 +1659,7 @@ function save() {
 			}
 
 			E('_wl'+u+'_radio').value = wradio ? 1 : 0;
+			E('_wl'+u+'_bss_enabled').value = E('_wl'+u+'_radio').value;
 			E('_wl'+u+'_auth').value = nvram['wl'+u+'_auth'];
 
 			e = E('_wl'+u+'_akm');
@@ -1819,7 +1764,7 @@ function save() {
 		}
 	}
 
-	fom.lan_dhcp.value = fom.f_automatic_ip.checked ? 1 : 0;
+	fom.lan_dhcp.value = (!fom.f_automatic_ip.disabled && fom.f_automatic_ip.checked) ? 1 : 0;
 
 	fom.lan_state.value = fom.f_lan_state.checked ? 1 : 0;
 	fom.lan_desc.value = fom.f_lan_desc.checked ? 1 : 0;
@@ -2117,8 +2062,8 @@ function init() {
 		{ title: 'Target 2', indent: 2, name: 'f_mwan_ckdst_2', type: 'text', maxlen: 30, size: 30, value: ckdst[1] || ''}
 	]);
 	E('_mwan_num').onchange = function () {
-		refreshWanSection();
 		verifyFields(null, 1);
+		refreshWanSection();
 	}
 </script>
 </div>
@@ -2270,6 +2215,7 @@ function init() {
 			W('<input type="hidden" id="_wl'+u+'_wds_enable" name="wl'+u+'_wds_enable">');
 			W('<input type="hidden" id="_wl'+u+'_wds" name="wl'+u+'_wds">');
 			W('<input type="hidden" id="_wl'+u+'_radio" name="wl'+u+'_radio">');
+			W('<input type="hidden" id="_wl'+u+'_bss_enabled" name="wl'+u+'_bss_enabled">');
 			W('<input type="hidden" id="_wl'+u+'_closed" name="wl'+u+'_closed">');
 			W('<input type="hidden" id="_wl'+u+'_key" name="wl'+u+'_key">');
 			W('<input type="hidden" id="_wl'+u+'_gmode" name="wl'+u+'_gmode">');
