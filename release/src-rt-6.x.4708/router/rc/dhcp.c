@@ -576,17 +576,56 @@ static int renew_lan(void)
 	return 0;
 }
 
+/* A bridge management lease supplies only the local address and netmask. */
+static int dhcpc_bridge_event(const char *event, const char *ifname)
+{
+	const char *ip = safe_getenv("ip");
+	const char *mask = safe_getenv("subnet");
+	const char *old_ip;
+	struct in_addr addr;
+	char key[32], name[IFNAMSIZ];
+	unsigned int bridge;
+	int changed, ret;
+
+	for (bridge = 0; bridge < BRIDGE_COUNT; bridge++) {
+		snprintf(name, sizeof(name), WEB_MGMT_IFNAME, bridge);
+		if (if_nametoindex(name) ? !strcmp(ifname, name) :
+		    bridge > 0 && !strcmp(ifname, bridge_nvram_get(bridge, "ifname", key, sizeof(key))) &&
+		    !strcmp(bridge_nvram_get(bridge, "ipaddr", key, sizeof(key)), "0.0.0.0"))
+			break;
+	}
+	if (bridge == BRIDGE_COUNT ||
+	    strcmp(bridge_nvram_get(bridge, "dhcp", key, sizeof(key)), "1"))
+		return EINVAL;
+
+	if (strcmp(event, "deconfig") == 0) {
+		ip = "0.0.0.0";
+		mask = NULL;
+	}
+	else if (strcmp(event, "bound") && strcmp(event, "renew"))
+		return 0;
+	else if (!inet_aton(ip, &addr) || addr.s_addr == INADDR_ANY || !inet_aton(mask, &addr))
+		return EINVAL;
+
+	old_ip = getifaddr((char *)ifname, AF_INET, 0);
+	changed = strcmp(old_ip ? old_ip : "0.0.0.0", ip);
+	ret = ifconfig(ifname, IFUP | IFF_ALLMULTI, ip, mask);
+	if (!ret && changed)
+		eval("service", "httpd", "restart");
+	return ret;
+}
+
 int dhcpc_lan_main(int argc, char **argv)
 {
 
-	if (!wait_action_idle(10))
+	if (argc < 2 || !*safe_getenv("interface"))
+		return EINVAL;
+	if (strcmp(safe_getenv("interface"), nvram_safe_get("lan_ifname")) != 0)
+		return dhcpc_bridge_event(argv[1], safe_getenv("interface"));
+	if (!wait_action_idle(10) || get_wan_proto() != WP_DISABLED || !nvram_get_int("lan_dhcp"))
 		return 0;
 
-	logmsg(LOG_DEBUG, "*** %s: event=%s", __FUNCTION__, argv[1] ? : "");
-
-	if (!argv[1])
-		return EINVAL;
-	else if (strstr(argv[1], "deconfig"))
+	if (strstr(argv[1], "deconfig"))
 		return deconfig_lan();
 	else if (strstr(argv[1], "bound"))
 		return bound_lan();
@@ -604,14 +643,41 @@ void start_dhcpc_lan(void)
 	char *ifname = nvram_safe_get("lan_ifname");
 	char *argv[128];
 	int argc = 0;
+	unsigned int bridge;
+	unsigned char uplinks[BRIDGE_COUNT];
 	pid_t pid;
 	int wan_proto = get_wan_proto(); /* 1. check wan disabled for AP / WET / Media Brige Mode */
 	int lan_dhcp = nvram_get_int("lan_dhcp"); /* 2. check if DHCP Client for LAN (br0) is enabled! */
 
 	stop_dhcpc_lan();
+	wireless_bridge_uplinks(uplinks);
+
+	for (bridge = 0; bridge < BRIDGE_COUNT; bridge++) {
+		char key[32], bridge_ifname[IFNAMSIZ];
+		char *args[] = { "/sbin/udhcpc", "-i", bridge_ifname, "-s", "/sbin/dhcpc-event-lan",
+		                 "-p", pid_file, "-o", "-O", "subnet", NULL };
+
+		if (strcmp(bridge_nvram_get(bridge, "dhcp", key, sizeof(key)), "1"))
+			continue;
+		if (uplinks[bridge] & WIRELESS_BRIDGE_WEB) {
+			snprintf(bridge_ifname, sizeof(bridge_ifname), WEB_MGMT_IFNAME, bridge);
+			if (!if_nametoindex(bridge_ifname) || (!bridge && wan_proto != WP_DISABLED))
+				continue;
+		}
+		else {
+			if (!bridge || strcmp(bridge_nvram_get(bridge, "ipaddr", key, sizeof(key)), "0.0.0.0"))
+				continue;
+			strlcpy(bridge_ifname, bridge_nvram_get(bridge, "ifname", key, sizeof(key)), sizeof(bridge_ifname));
+			if (!*bridge_ifname)
+				continue;
+		}
+
+		snprintf(pid_file, sizeof(pid_file), "/var/run/udhcpc-lan%u.pid", bridge);
+		_eval(args, NULL, 0, &pid);
+	}
 
 	/* check condidtions before we go on! */
-	if ((wan_proto != WP_DISABLED) || (!lan_dhcp)) {
+	if ((wan_proto != WP_DISABLED) || (!lan_dhcp) || (uplinks[0] & WIRELESS_BRIDGE_WEB)) {
 		logmsg(LOG_DEBUG, "*** %s: Not in AP / WET / MB Mode - skipping DHCP Client for Lan (br0)!", __FUNCTION__);
 		return;
 	}
@@ -640,6 +706,7 @@ void start_dhcpc_lan(void)
 void stop_dhcpc_lan(void)
 {
 	char pid_file[64];
+	unsigned int bridge;
 
 	killall("dhcpc-event-lan", SIGTERM);
 
@@ -647,6 +714,12 @@ void stop_dhcpc_lan(void)
 	kill_pidfile_s(pid_file, SIGUSR2);
 	kill_pidfile_s(pid_file, SIGTERM);
 	unlink(pid_file);
+
+	for (bridge = 0; bridge < BRIDGE_COUNT; bridge++) {
+		snprintf(pid_file, sizeof(pid_file), "/var/run/udhcpc-lan%u.pid", bridge);
+		kill_pidfile_s(pid_file, SIGTERM);
+		unlink(pid_file);
+	}
 }
 
 void start_dhcpc(char *prefix)

@@ -171,6 +171,8 @@ extern int prefix_nvram_match(const char *prefix, const char *suffix, const char
 extern int prefix_nvram_get_int(const char *prefix, const char *suffix, char *key, const size_t key_size);
 extern void get_bridge_suffix(unsigned int bridge, char *suffix, const size_t suffix_size);
 extern void get_bridge_prefix(unsigned int bridge, char *prefix, const size_t prefix_size);
+/* Management interface layered on a WEB bridge. */
+#define WEB_MGMT_IFNAME "br%u-mgmt"
 extern void get_bridge_nvram_key(unsigned int bridge, const char *suffix, char *key, const size_t key_size);
 extern char *bridge_nvram_get(unsigned int bridge, const char *suffix, char *key, const size_t key_size);
 extern void get_wan_prefix(int iWan_unit, char *sPrefix, size_t prefix_size);

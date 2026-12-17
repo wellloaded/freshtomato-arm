@@ -273,6 +273,7 @@ const aspapi_t aspapi[] = {
 	{ "lan" #i "_ipaddr",		V_LENGTH(0, 15)			}, \
 	{ "lan" #i "_netmask",		V_LENGTH(0, 15)			}, \
 	{ "lan" #i "_proto",		V_LENGTH(0, 6)			}, \
+	{ "lan" #i "_dhcp",		V_01				}, \
 	{ "lan" #i "_stp",		V_LENGTH(0, 1)			}, \
 	{ "dhcpd" #i "_startip",	V_LENGTH(0, 15) 		}, \
 	{ "dhcpd" #i "_endip",		V_LENGTH(0, 15)			}, \

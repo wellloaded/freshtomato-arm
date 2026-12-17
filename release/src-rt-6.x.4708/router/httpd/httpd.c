@@ -1450,6 +1450,7 @@ static void setup_listeners(int do_ipv6)
 	int wanport = nvram_get_int("http_wanport");
 	IF_TCONFIG_IPV6(int wan6port = wanport);
 	int i, j, lanport;
+	int primary_web = 0;
 	char buf[8];
 	wanface_list_t wanfaces[MWAN_MAX];
 
@@ -1494,9 +1495,31 @@ static void setup_listeners(int do_ipv6)
 		}
 	}
 
+	if (!do_ipv6) {
+		for (i = 0; i < BRIDGE_COUNT; i++) {
+			char name[IFNAMSIZ], key[32];
+			const char *iface = name, *ip;
+			unsigned int mgmt_index;
+
+			snprintf(name, sizeof(name), WEB_MGMT_IFNAME, (unsigned int)i);
+			mgmt_index = if_nametoindex(name);
+			if (i == 0)
+				primary_web = mgmt_index != 0;
+			if (!mgmt_index) {
+				if (!i || strcmp(bridge_nvram_get(i, "dhcp", key, sizeof(key)), "1") ||
+				    strcmp(ipaddr[i], "0.0.0.0"))
+					continue;
+				iface = bridge_nvram_get(i, "ifname", key, sizeof(key));
+			}
+			ip = getifaddr((char *)iface, AF_INET, 0);
+			strlcpy(ipaddr[i], ip ? ip : "", sizeof(ipaddr[i]));
+		}
+	}
+
 	if (nvram_get_int("http_enable")) {
 		lanport = nvram_get_int("http_lanport");
-		add_listen_socket(ipaddr[0], lanport, do_ipv6, 0, 0);
+		if (*ipaddr[0] || !primary_web)
+			add_listen_socket(ipaddr[0], lanport, do_ipv6, 0, 0);
 		for(i = 1; i < BRIDGE_COUNT; i++)
 		{
 			if ((strcmp(ipaddr[i], "") != 0) && (http_lan_listeners & (1 << (i-1)))) /* check for LAN1, LAN2, LAN3 */
@@ -1510,7 +1533,8 @@ static void setup_listeners(int do_ipv6)
 	if (nvram_get_int("https_enable")) {
 		do_ssl = 1;
 		lanport = nvram_get_int("https_lanport");
-		add_listen_socket(ipaddr[0], lanport, do_ipv6, 1, 0);
+		if (*ipaddr[0] || !primary_web)
+			add_listen_socket(ipaddr[0], lanport, do_ipv6, 1, 0);
 		for(i = 1; i < BRIDGE_COUNT; i++)
 		{
 			if ((strcmp(ipaddr[i], "") != 0) && (http_lan_listeners & (1 << (i-1)))) /* check for LAN1, LAN2, LAN3 */

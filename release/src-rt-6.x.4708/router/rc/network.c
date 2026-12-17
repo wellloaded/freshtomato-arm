@@ -1123,7 +1123,6 @@ void start_lan_wl(void)
 {
 	char *lan_ifname;
 	char *wl_ifnames, *ifname, *p;
-	uint32 ip;
 	int unit, subunit;
 	char tmp[32];
 	char br;
@@ -1145,7 +1144,6 @@ void start_lan_wl(void)
 				eval("igs", "add", "bridge", lan_ifname);
 			}
 #endif
-			inet_aton(bridge_nvram_get(br, "ipaddr", tmp, sizeof(tmp)), (struct in_addr *)&ip);
 
 
 			if ((wl_ifnames = strdup(bridge_nvram_get(br, "ifnames", tmp, sizeof(tmp)))) != NULL) {
@@ -1190,7 +1188,6 @@ void start_lan_wl(void)
 
 									memset(&wh, 0, sizeof(wet_host_t));
 									wh.bssidx = subunit;
-									memcpy(&wh.buf, &ip, sizeof(ip)); /* struct for ip or mac */
 
 									wl_iovar_set(ifname, "wet_host_ipv4", &wh, sizeof(wet_host_t));
 								}
@@ -1198,10 +1195,10 @@ void start_lan_wl(void)
 #ifdef TCONFIG_DHDAP
 								is_dhd = !dhd_probe(ifname);
 								if (is_dhd)
-									dhd_iovar_setint(ifname, "wet_host_ipv4", ip);
+									dhd_iovar_setint(ifname, "wet_host_ipv4", 0);
 								else
 #endif /* TCONFIG_DHDAP */
-									wl_iovar_setint(ifname, "wet_host_ipv4", ip);
+									wl_iovar_setint(ifname, "wet_host_ipv4", 0);
 #endif /* (!defined(TCONFIG_BCM7) && defined(TCONFIG_BCMSMP)) || defined(TCONFIG_BCM714) */
 							}
 						}
@@ -1480,6 +1477,40 @@ int wireless_bridge_uplinks(unsigned char uplinks[BRIDGE_COUNT])
 	return foreach_wif(1, uplinks, bridge_has_uplink);
 }
 
+static void start_web_management(unsigned int bridge, char *parent, const char *ip, const char *mask)
+{
+	char name[IFNAMSIZ], macaddr[18], path[64];
+	unsigned char mac[ETHER_ADDR_LEN];
+
+	snprintf(name, sizeof(name), WEB_MGMT_IFNAME, bridge);
+	if (!ether_atoe(nvram_safe_get("lan_hwaddr"), mac))
+		goto failed;
+
+	/* Stable local MACs, distinct from the factory MACs and from each other. */
+	mac[0] = (mac[0] & 0xfe) | 0x02;
+	mac[5] ^= 0x80 + bridge;
+	ether_etoa(mac, macaddr);
+
+	/* This kernel's bridge needs promiscuous reception for macvlan unicast. */
+	if (eval("/usr/sbin/ip", "link", "add", "link", parent, "name", name, "address", macaddr, "type", "macvlan") ||
+	    eval("/usr/sbin/ip", "link", "set", "dev", parent, "promisc", "on"))
+		goto failed;
+
+	snprintf(path, sizeof(path), "ipv4/conf/%s/arp_ignore", name);
+	f_write_procsysnet(path, "1");
+#ifdef TCONFIG_IPV6
+	snprintf(path, sizeof(path), "ipv6/conf/%s/disable_ipv6", name);
+	f_write_procsysnet(path, "1");
+#endif
+	if (ifconfig(name, IFUP | IFF_ALLMULTI, ip, mask) == 0)
+		return;
+
+failed:
+	if (if_nametoindex(name))
+		eval("/usr/sbin/ip", "link", "delete", "dev", name);
+	logmsg(LOG_ERR, "%s: cannot configure %s", __FUNCTION__, name);
+}
+
 void start_lan(void)
 {
 	logmsg(LOG_DEBUG, "*** IN %s: %d", __FUNCTION__, __LINE__);
@@ -1488,17 +1519,17 @@ void start_lan(void)
 	struct ifreq ifr;
 	char *lan_ifnames, *ifname, *p;
 	int sfd;
-	uint32 ip;
 	int unit, subunit;
 	int hwaddrset;
 	char eabuf[32];
 	char tmp[32];
 	char tmp2[32];
-	char br;
+	unsigned int br;
 	int vid;
 	int vid_map;
 	char *iftmp;
 	char nv[64];
+	unsigned char uplinks[BRIDGE_COUNT];
 
 #ifndef TCONFIG_BCM714
 #ifdef TCONFIG_DHDAP
@@ -1529,6 +1560,8 @@ void start_lan(void)
 	int vlan0tag = nvram_get_int("vlan0tag");
 #endif
 
+	wireless_bridge_uplinks(uplinks);
+
 	for (br = 0; br < BRIDGE_COUNT; br++) {
 		if ((sfd = socket(AF_INET, SOCK_RAW, IPPROTO_RAW)) < 0)
 			return;
@@ -1548,8 +1581,6 @@ void start_lan(void)
 				eval("igs", "add", "bridge", lan_ifname);
 			}
 #endif
-
-			inet_aton(bridge_nvram_get(br, "ipaddr", tmp, sizeof(tmp)), (struct in_addr *)&ip);
 
 			hwaddrset = 0;
 
@@ -1644,7 +1675,6 @@ void start_lan(void)
 
 									memset(&wh, 0, sizeof(wet_host_t));
 									wh.bssidx = subunit;
-									memcpy(&wh.buf, &ip, sizeof(ip)); /* struct for ip or mac */
 
 									wl_iovar_set(ifname, "wet_host_ipv4", &wh, sizeof(wet_host_t)); /* set ip */
 								}
@@ -1661,11 +1691,11 @@ void start_lan(void)
 #ifdef TCONFIG_DHDAP
 								is_dhd = !dhd_probe(ifname);
 								if (is_dhd) {
-									dhd_iovar_setint(ifname, "wet_host_ipv4", ip); /* set ip */
+									dhd_iovar_setint(ifname, "wet_host_ipv4", 0); /* set ip */
 								}
 								else
 #endif /* TCONFIG_DHDAP */
-									wl_iovar_setint(ifname, "wet_host_ipv4", ip); /* set ip */
+									wl_iovar_setint(ifname, "wet_host_ipv4", 0); /* set ip */
 #endif /* (!defined(TCONFIG_BCM7) && defined(TCONFIG_BCMSMP)) || defined(TCONFIG_BCM714) */
 							}
 						}
@@ -1716,11 +1746,22 @@ void start_lan(void)
 		/* bring up and configure LAN interface */
 		get_bridge_nvram_key(br, "ipaddr", tmp, sizeof(tmp));
 		get_bridge_nvram_key(br, "netmask", tmp2, sizeof(tmp2));
-		ifconfig(lan_ifname, IFUP | IFF_ALLMULTI, nvram_safe_get(tmp), nvram_safe_get(tmp2));
+		if (uplinks[br] & WIRELESS_BRIDGE_WEB) {
+			int dhcp = strcmp(bridge_nvram_get(br, "dhcp", nv, sizeof(nv)), "1") == 0;
+			const char *ipaddr = nvram_safe_get(tmp);
+
+			ifconfig(lan_ifname, IFUP | IFF_ALLMULTI, "0.0.0.0", NULL);
+			snprintf(nv, sizeof(nv), "ipv4/conf/%s/arp_ignore", lan_ifname);
+			f_write_procsysnet(nv, "1"); /* Only the management interface answers for its IP. */
+			start_web_management(br, lan_ifname, dhcp || !*ipaddr || !strcmp(ipaddr, "0.0.0.0") ? NULL : ipaddr,
+			                     dhcp || !*ipaddr || !strcmp(ipaddr, "0.0.0.0") ? NULL : nvram_safe_get(tmp2));
+		}
+		else
+			ifconfig(lan_ifname, IFUP | IFF_ALLMULTI, nvram_safe_get(tmp), nvram_safe_get(tmp2));
 
 #ifdef TCONFIG_IPV6
 		/* 0.0.0.0 marks a pure L2 bridge; keep the kernel from creating IPv6 addresses on it. */
-		if (nvram_match(tmp, "0.0.0.0")) {
+		if ((uplinks[br] & WIRELESS_BRIDGE_WEB) || nvram_match(tmp, "0.0.0.0")) {
 			snprintf(nv, sizeof(nv), "ipv6/conf/%s/disable_ipv6", lan_ifname);
 			f_write_procsysnet(nv, "1");
 		}
@@ -1732,7 +1773,7 @@ void start_lan(void)
 		if (br == 0)
 			set_lan_hostname(nvram_safe_get("wan_hostname"));
 
-		if ((get_wan_proto() == WP_DISABLED) && (br == 0)) {
+		if ((get_wan_proto() == WP_DISABLED) && (br == 0) && !(uplinks[br] & WIRELESS_BRIDGE_WEB)) {
 			char *gateway = nvram_safe_get("lan_gateway") ;
 			if ((*gateway) && (strcmp(gateway, "0.0.0.0") != 0)) {
 				int tries = 5;
@@ -1786,6 +1827,11 @@ void stop_lan(void)
 #endif
 
 	for (br = 0; br < BRIDGE_COUNT; br++) {
+		char name[IFNAMSIZ];
+
+		snprintf(name, sizeof(name), WEB_MGMT_IFNAME, (unsigned int)br);
+		if (if_nametoindex(name))
+			eval("/usr/sbin/ip", "link", "delete", "dev", name);
 		lan_ifname = bridge_nvram_get(br, "ifname", tmp, sizeof(tmp));
 		ifconfig(lan_ifname, 0, NULL, NULL);
 

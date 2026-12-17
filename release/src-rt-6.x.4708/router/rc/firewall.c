@@ -1165,6 +1165,23 @@ static void filter_input(void)
 			ipt_write("-A INPUT -i %s -j ACCEPT\n", lanface[i]);
 	}
 
+	for (i = 0; i < BRIDGE_COUNT; i++) {
+		char name[IFNAMSIZ];
+
+		snprintf(name, sizeof(name), WEB_MGMT_IFNAME, (unsigned int)i);
+		if (!if_nametoindex(name))
+			continue;
+		ipt_write("-A INPUT -i %s -p udp --sport 67 --dport 68 -j ACCEPT\n"
+		          "-A INPUT -i %s -p icmp --icmp-type echo-request -j ACCEPT\n", name, name);
+		if (nvram_get_int("http_enable") && (!i || (nvram_get_int("http_lan_listeners") & (1 << (i - 1)))))
+			ipt_write("-A INPUT -i %s -p tcp --dport %d -j ACCEPT\n", name, nvram_get_int("http_lanport"));
+#ifdef TCONFIG_HTTPS
+		if (nvram_get_int("https_enable") && (!i || (nvram_get_int("http_lan_listeners") & (1 << (i - 1)))))
+			ipt_write("-A INPUT -i %s -p tcp --dport %d -j ACCEPT\n", name, nvram_get_int("https_lanport"));
+#endif
+		ipt_write("-A INPUT -i %s -j DROP\n", name);
+	}
+
 #ifdef TCONFIG_IPV6
 	n = get_ipv6_service();
 	switch (n) {
@@ -1310,6 +1327,14 @@ static void filter_forward(void)
 	if (ipv6_enabled)
 		ip6t_write("-A FORWARD -m rt --rt-type 0 -j DROP\n");
 #endif
+
+	for (i = 0; i < BRIDGE_COUNT; i++) {
+		char name[IFNAMSIZ];
+
+		snprintf(name, sizeof(name), WEB_MGMT_IFNAME, i);
+		if (if_nametoindex(name))
+			ip46t_write(ipv6_enabled, "-A FORWARD -i %s -j DROP\n-A FORWARD -o %s -j DROP\n", name, name);
+	}
 
 	/* Leave forwarding within each bridge to the bridge itself. */
 	for (i = 0; i < BRIDGE_COUNT; i++) {

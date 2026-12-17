@@ -2885,12 +2885,14 @@ static int svc_exec_simple(const struct svc_entry *svc, const char *service, int
 				stop_nas();
 				stop_wan();
 				stop_arpbind();
+				stop_dhcpc_lan();
 				stop_lan();
 				stop_vlan();
 			}
 			if (act_start) {
 				start_vlan();
 				start_lan();
+				start_dhcpc_lan();
 				start_arpbind();
 				start_nas();
 				start_dnsmasq();

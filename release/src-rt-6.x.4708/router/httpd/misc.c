@@ -211,6 +211,7 @@ fe80::201:2ff:fe3:405 dev br0 lladdr 00:01:02:03:04:05 REACHABLE
  * <mode>
  * 1	return first 3 octets (192.168.1)
  * 2	return last octet (1)
+ * 3	return live IPv4 addresses, indexed by bridge
  * else	return full (192.168.1.1)
  *
  * =>	for all active bridges
@@ -227,6 +228,16 @@ void asp_lanip(int argc, char **argv)
 
 	web_puts("\nvar lanip = [");
 	for (br = 0; br < BRIDGE_COUNT; br++) {
+		if (mode == '3') {
+			char name[IFNAMSIZ];
+			const char *ip;
+
+			snprintf(name, sizeof(name), WEB_MGMT_IFNAME, (unsigned int)br);
+			ip = getifaddr(if_nametoindex(name) ? name : bridge_nvram_get(br, "ifname", s, sizeof(s)), AF_INET, 0);
+			web_printf("%c'%s'", comma, ip ? ip : "");
+			comma = ',';
+			continue;
+		}
 		get_bridge_nvram_key(br, "ipaddr", s, sizeof(s));
 		if ((nv = nvram_get(s)) != NULL) {
 			memset(s, 0, sizeof(s));
@@ -239,6 +250,15 @@ void asp_lanip(int argc, char **argv)
 		}
 	}
 	web_puts("];\n");
+	if (mode == '3') {
+		web_puts("var lanmgmt = [");
+		for (br = 0; br < BRIDGE_COUNT; br++) {
+			char name[IFNAMSIZ];
+			snprintf(name, sizeof(name), WEB_MGMT_IFNAME, (unsigned int)br);
+			web_printf("%s%d", br ? "," : "", if_nametoindex(name) != 0);
+		}
+		web_puts("];\n");
+	}
 }
 
 /*	<% psup(process); %>

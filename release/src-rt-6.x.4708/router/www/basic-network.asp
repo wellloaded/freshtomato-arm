@@ -23,6 +23,8 @@
 
 //	<% nvram("dhcp_lease,dhcpd_startip,dhcpd_endip,lan_dhcp,lan_gateway,lan_ipaddr,lan_netmask,lan_proto,lan_state,lan_desc,lan_invert,lan_ifnames,wl_security_mode,wl_wds_enable,wl_channel,wl_closed,wl_crypto,wl_key,wl_key1,wl_key2,wl_key3,wl_key4,wl_clap_hwaddr,wl_lazywds,wl_mode,wl_net_mode,wl_passphrase,wl_radio,wl_bss_enabled,wl_radius_ipaddr,wl_radius_port,wl_ssid,wl_wds,wl_wep_bit,wl_wpa_gtk_rekey,wl_wpa_psk,wl_radius_key,wl_auth,wl_hwaddr,t_features,wl_nbw_cap,wl_nctrlsb,wl_nband,wl_phytype,lan_ifname,lan_stp,cstats_enable,wan_proto,wan_weight,wan_modem_type,wan_modem_pin,wan_modem_dev,wan_modem_init,wan_modem_apn,wan_modem_speed,wan_modem_band,wan_modem_roam,wan_ppp_username,wan_ppp_passwd,wan_ppp_service,wan_l2tp_server_ip,wan_pptp_dhcp,wan_ipaddr,wan_netmask,wan_gateway,wan_pptp_server_ip,wan_ppp_custom,wan_ppp_demand,wan_ppp_idletime,wan_ppp_demand_dnsip,wan_ppp_redialperiod,wan_pppoe_lei,wan_pppoe_lef,wan_mtu_enable,wan_mtu,wan_ppp_mlppp,wan_modem_ipaddr,wan_sta,wan_dns,wan_dns_auto,wan_ifnameX,wan_ckmtd,wan_ck_pause,mwan_num,mwan_cktime,mwan_ckdst,mwan_tune_gc,wan_hilink_ip,wan_status_script,dnscrypt_proxy,dnscrypt_priority,stubby_proxy,stubby_priority,dhcp_moveip,smart_connect_x"); %>
 
+//	<% lanip(3); %>
+
 var sta_list = [];
 function refresh_sta_list() {
 	var u, wluidx, staidx = 0;
@@ -44,6 +46,24 @@ function refresh_sta_list() {
 }
 
 var lg = new TomatoGrid();
+function lanHasWirelessBridge(bridge, webOnly) {
+	var members = nvram['lan'+(bridge == 0 ? '' : bridge)+'_ifnames'];
+	return wl_ifaces.some(function(iface) {
+		var prefix = 'wl'+iface[1];
+		var field = E('_f_'+prefix+'_mode');
+		var mode = field ? field.value : iface[8];
+		var enabled = field ? E('_f_'+prefix+'_radio').checked : nvram[prefix+'_radio'] == '1';
+		return (mode == 'wet' || (!webOnly && mode == 'psta')) && enabled &&
+		       (field ? E('_'+prefix+'_net_mode').value : nvram[prefix+'_net_mode']) != 'disabled' &&
+		       wirelessBridgeHasInterface(members, iface);
+	});
+}
+
+function primaryLanAutoIP() {
+	return E('_wan_proto').value == 'disabled' &&
+	       lg.getAllData().some(function(row) { return row[0] == 0 && row[8] == 1; });
+}
+
 lg.setup = function() {
 	var bridge_options = [];
 	for (var i = 0; i <= MAX_BRIDGE_ID; ++i)
@@ -52,12 +72,12 @@ lg.setup = function() {
 	this.init('lan-grid', '', MAX_BRIDGE_ID + 1, [
 		{ type: 'select', options: bridge_options, prefix: '<div class="centered">', suffix: '<\/div>' },
 		{ type: 'checkbox', prefix: '<div class="centered">', suffix: '<\/div>' },
-		{ type: 'text', maxlen: 15, size: 17 },
+		{ type: 'text', maxlen: 15, size: 17, attrib: 'placeholder=" Empty = get via DHCP"' },
 		{ type: 'text', maxlen: 15, size: 17 },
 		{ type: 'checkbox', prefix: '<div class="centered">', suffix: '<\/div>' },
 		{ multi: [ { type: 'text', maxlen: 15, size: 17}, { type: 'text', maxlen: 15, size: 17 } ] },
 		{ type: 'text', maxlen: 6, size: 8 }] );
-	this.headerSet(['Bridge','STP','IP Address','Netmask','DHCP','IP&nbsp;Range&nbsp;<i>(first/last)<\/i>','Lease&nbsp;Time&nbsp;<i>(mins)<\/i>']);
+	this.headerSet(['Bridge','STP','IP Address','Netmask','DHCP Server','IP&nbsp;Range&nbsp;<i>(first/last)<\/i>','Lease&nbsp;Time&nbsp;<i>(mins)<\/i>']);
 
 	var numBridges = 0;
 	for (var i = 0 ; i <= MAX_BRIDGE_ID; i++) {
@@ -76,7 +96,7 @@ lg.setup = function() {
 			var l2Only = (nvram['lan'+j+'_ipaddr'] == '0.0.0.0');
 			lg.insertData(-1, [i.toString(), nvram['lan'+j+'_stp'], nvram['lan'+j+'_ipaddr'], l2Only ? '' : nvram['lan'+j+'_netmask'], l2Only ? 0 : ((nvram['lan'+j+'_proto'] == 'dhcp') ? 1 : 0),
 			                   l2Only ? '' : dhcpStart, l2Only ? '' : dhcpEnd,
-			                   !l2Only ? (((nvram['dhcp'+j+'_lease']) * 1 == 0) ? '1440' : (nvram['dhcp'+j+'_lease']).toString()) : '']) ;
+			                   !l2Only ? (((nvram['dhcp'+j+'_lease']) * 1 == 0) ? '1440' : (nvram['dhcp'+j+'_lease']).toString()) : '', nvram['lan'+j+'_dhcp'] == '1' ? 1 : 0]);
 			numBridges++;
 		}
 	}
@@ -88,26 +108,31 @@ lg.setup = function() {
 }
 
 lg.dataToView = function(data) {
-	if (data[2].toString() == '0.0.0.0') {
-		return ['br'+data[0],
-			(data[1].toString() == '1') ? '&#x2b50' : '', 'L2 only', '-', '', '-', ''];
+	var autoIP = data[8] == 1;
+	if (data[2] == '0.0.0.0' || lanHasWirelessBridge(data[0])) {
+		var prefix = 'lan'+(data[0] == 0 ? '' : data[0]);
+		var ip = autoIP ? (nvram[prefix+'_dhcp'] == '1' ? lanip[data[0]] : '') : data[2];
+		if (autoIP && ip && ip != '0.0.0.0') ip = '<span style="color:gray">'+escapeHTML(ip)+' (DHCP)<\/span>';
+		return ['br'+data[0], data[1] == 1 ? '&#x2b50' : '',
+		        ip && ip != '0.0.0.0' ? 'L2 + '+ip : 'L2'+(autoIP ? ' (waiting for DHCP)' : ''),
+		        data[2] == '0.0.0.0' ? '-' : data[3], '', '-', ''];
 	}
 
 	return ['br'+data[0],
-		(data[1].toString() == '1') ? '&#x2b50' : '', data[2], data[3],
+		(data[1].toString() == '1') ? '&#x2b50' : '', autoIP ? '<span style="color:gray">'+escapeHTML(lanip[0] || 'Waiting for DHCP')+' (DHCP)<\/span>' : data[2], data[3],
 		(data[4].toString() == '1') ? '&#x2b50' : '',
 		(data[5].toString()+((numberOfBitsOnNetMask(data[3]) >= 24) ? (' - '+data[6].split('.').splice(3, 1).toString()) : ('<br>'+data[6].toString()))),
 		(((data[7] != null) && (data[7] != '')) ? data[7] : '')];
 }
 
 lg.dataToFieldValues = function (data) {
-	return [data[0], (data[1] != 0) ? 'checked' : '', data[2].toString(), data[3].toString(), (data[4].toString() == '1') ? 'checked' : '', data[5].toString(), data[6].toString(), data[7].toString()];
+	return [data[0], (data[1] != 0) ? 'checked' : '', data[8] == 1 ? '' : data[2].toString(), data[3].toString(), (data[4].toString() == '1') ? 'checked' : '', data[5].toString(), data[6].toString(), data[7].toString()];
 }
 
 lg.fieldValuesToData = function(row) {
 	var f = fields.getAll(row);
 
-	return [f[0].value, f[1].checked ? 1 : 0, f[2].value, f[3].value, f[4].checked ? 1 : 0, f[5].value, f[6].value, f[7].value];
+	return [f[0].value, f[1].checked ? 1 : 0, f[2].value || (f[0].value == '0' ? nvram.lan_ipaddr : '0.0.0.0'), f[3].value || (f[0].value == '0' && f[2].value == '' ? nvram.lan_netmask : ''), f[4].checked ? 1 : 0, f[5].value, f[6].value, f[7].value, f[2].value == '' ? 1 : 0];
 }
 
 lg.resetNewEditor = function() {
@@ -184,6 +209,7 @@ lg.onOK = function() {
 
 	this.resort();
 	this.resetNewEditor();
+	verifyFields(null, 1);
 }
 
 lg.onDelete = function() {
@@ -241,8 +267,17 @@ lg.verifyFields = function(row, quiet) {
 	}
 	else
 		ferror.clear(f[0]);
-/* valid IP address? */
-	if (!v_ip(f[2], quiet || !ok))
+	var bridge = f[0].value;
+	var wirelessBridge = lanHasWirelessBridge(bridge);
+	if (f[2].value == '') {
+		if (bridge == 0 && E('_wan_proto').value != 'disabled') {
+			ferror.set(f[2], 'Enter an IP address when WAN is enabled.', quiet);
+			ok = 0;
+		}
+		else
+			ferror.clear(f[2]);
+	}
+	else if (!v_ip(f[2], quiet || !ok))
 		ok = 0;
 /* if we have a properly defined IP address - 0.0.0.0 is NOT a valid IP address for our intents/purposes! */
 	if ((f[2].value != '') && (f[2].value != '0.0.0.0')) {
@@ -284,7 +319,7 @@ lg.verifyFields = function(row, quiet) {
 		}
 	}
 	else {
-		if (f[2].value == '0.0.0.0') {
+		if (f[2].value == '0.0.0.0' || f[2].value == '') {
 			f[3].value = '';
 			f[3].disabled = 1;
 			f[5].value = '';
@@ -297,6 +332,10 @@ lg.verifyFields = function(row, quiet) {
 
 		f[4].checked = 0;
 		f[4].disabled = 1;
+	}
+	if (wirelessBridge) {
+		f[4].checked = false;
+		f[4].disabled = true;
 	}
 /* dhcp enabled? */
 	if ((f[4].checked) && (v_ip(f[2], 1)) && (v_netmask(f[3],1))) {
@@ -534,7 +573,6 @@ function verifyFields(focused, quiet) {
 	/* --- visibility --- */
 
 	var vis = {
-		_f_automatic_ip: 1,
 		_f_dns_1: 1,
 		_f_dns_2: 1,
 		_lan_gateway: 1
@@ -961,13 +999,12 @@ function verifyFields(focused, quiet) {
 		}
 
 		if (wanproto[uidx - 1] != 'disabled' && uidx <= curr_mwan_num) {
-			vis._f_automatic_ip = 0;
 			vis._lan_gateway = 0;
 			vis._f_dns_1 = 0;
 			vis._f_dns_2 = 0;
 		}
 		else { /* hide gateway and dns if automatic ip is turned on! */
-			if (E('_f_automatic_ip').checked) {
+			if (primaryLanAutoIP() || lanHasWirelessBridge(0, true)) {
 				vis._lan_gateway = 0;
 				vis._f_dns_1 = 0;
 				vis._f_dns_2 = 0;
@@ -1755,7 +1792,7 @@ function save() {
 		}
 	}
 
-	fom.lan_dhcp.value = (!fom.f_automatic_ip.disabled && fom.f_automatic_ip.checked) ? 1 : 0;
+	fom.lan_dhcp.value = primaryLanAutoIP() ? 1 : 0;
 
 	fom.lan_state.value = fom.f_lan_state.checked ? 1 : 0;
 	fom.lan_desc.value = fom.f_lan_desc.checked ? 1 : 0;
@@ -1769,6 +1806,8 @@ function save() {
 		j = ((i == 0) ? '' : i.toString());
 		fom['lan'+j+'_ifname'].value = '';
 		fom['lan'+j+'_ipaddr'].value = '';
+		if (i > 0)
+			fom['lan'+j+'_dhcp'].value = 0;
 		fom['lan'+j+'_netmask'].value = '';
 		fom['lan'+j+'_proto'].value = '';
 		fom['lan'+j+'_stp'].value = '';
@@ -1805,6 +1844,8 @@ function save() {
 		fom['lan'+j+'_ifname'].value = 'br'+d[i][0];
 		fom['lan'+j+'_stp'].value = d[i][1];
 		fom['lan'+j+'_ipaddr'].value = d[i][2];
+		if (j)
+			fom['lan'+j+'_dhcp'].value = (d[i][2] == '0.0.0.0' && d[i][8] == 1) ? 1 : 0;
 		fom['lan'+j+'_netmask'].value = d[i][3];
 		fom['lan'+j+'_proto'].value = (d[i][4] != '0') ? 'dhcp' : 'static';
 		if (d[i][4] != '0') {
@@ -1931,7 +1972,7 @@ REMOVE-END */
 		pre_submit(s);
 
 	/* lan IP will be changed via DHCP Client soon (after restart) */
-	if (((fom.lan_dhcp.value == 1) || (nvram.lan_dhcp != fom.lan_dhcp.value)) && (fom.wan_proto.value == 'disabled')) {
+	if (((fom.lan_dhcp.value == 1) || (nvram.lan_dhcp != fom.lan_dhcp.value)) && (fom.wan_proto.value == 'disabled') && !lanHasWirelessBridge(0, true)) {
 		if (fom.lan_dhcp.value == 1) { /* Case: turn On (new) OR already turned On */
 			fom.dhcp_moveip.value = 2; /* default lan IP 192.168.1.1 (waiting for DHCP Server Infos) - change IP to a.b.c.d */
 			form.submit(fom);
@@ -2013,6 +2054,8 @@ function init() {
 		var j = (i == 0) ? '' : i.toString();
 		W('<input type="hidden" id="lan'+j+'_ifname" name="lan'+j+'_ifname">');
 		W('<input type="hidden" id="lan'+j+'_ipaddr" name="lan'+j+'_ipaddr">');
+		if (i > 0)
+			W('<input type="hidden" name="lan'+j+'_dhcp">');
 		W('<input type="hidden" id="lan'+j+'_netmask" name="lan'+j+'_netmask">');
 		W('<input type="hidden" id="lan'+j+'_proto" name="lan'+j+'_proto">');
 		W('<input type="hidden" id="lan'+j+'_stp" name="lan'+j+'_stp">');
@@ -2155,14 +2198,13 @@ function init() {
 <div class="section-title" id="section-lan">LAN</div>
 <div class="section">
 <div class="tomato-grid" id="lan-grid"></div>
-<div><small><b>Note:</b> Set a secondary bridge IP address to 0.0.0.0 to use it as L2 only. Netmask and DHCP settings are cleared automatically. Wireless bridge LANs use upstream DHCP/RA; a LAN IP address enables router access on that network.</small></div>
+<div><small><b>Note:</b> WEB and Media Bridge LANs forward at Layer 2. Leave IP Address empty for DHCP, or enter 0.0.0.0 for an unnumbered LAN.</small></div>
 <script>
 	lg.setup();
 
 	dns = nvram.wan_dns.split(/\s+/);
 
 	createFieldTable('', [
-		{ title: 'Automatic IP', name: 'f_automatic_ip', type: 'checkbox', value: (nvram.lan_dhcp == 1), suffix: ' <small>(obtain IP/Gateway/DNS via DHCP)<\/small>' },
 		{ title: 'Default Gateway', name: 'lan_gateway', type: 'text', maxlen: 15, size: 17, value: nvram.lan_gateway },
 		{ title: 'Static DNS', suffix: '&nbsp; <small>IP:port<\/small>', name: 'f_dns_1', type: 'text', maxlen: 21, size: 25, value: dns[0] || '0.0.0.0' },
 		{ title: '', name: 'f_dns_2', type: 'text', maxlen: 21, size: 25, value: dns[1] || '0.0.0.0' }
