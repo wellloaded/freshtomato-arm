@@ -1626,7 +1626,7 @@ void start_lan(void)
 	int vlan0tag = nvram_get_int("vlan0tag");
 #endif
 
-	for (br = 0; br <= BRIDGE_COUNT; br++) {
+	for (br = 0; br < BRIDGE_COUNT; br++) {
 		if ((sfd = socket(AF_INET, SOCK_RAW, IPPROTO_RAW)) < 0)
 			return;
 
@@ -1787,16 +1787,14 @@ void start_lan(void)
 		else if (*lan_ifname) {
 			ifconfig(lan_ifname, IFUP, NULL, NULL);
 			wlconf(lan_ifname, -1, -1);
-			free(lan_ifname); /* fix: lan_ifname was leaked in this branch */
+			close(sfd);
+			free(lan_ifname);
 			continue;
 		}
 		else {
 			close(sfd);
 			free(lan_ifname);
-#ifdef TCONFIG_IPV6
-			start_ipv6(); /* all work done at function start_lan(), lets call start_ipv6() finally (only once!) */
-#endif
-			return;
+			continue;
 		}
 
 		/* Get current LAN hardware address */
@@ -1849,6 +1847,9 @@ void start_lan(void)
 
 	} /* for-loop brX */
 
+#ifdef TCONFIG_IPV6
+	start_ipv6();
+#endif
 	logmsg(LOG_DEBUG, "*** OUT %s: %d", __FUNCTION__, __LINE__);
 }
 
