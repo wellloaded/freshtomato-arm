@@ -589,6 +589,7 @@ void generate_mdns_config(void)
 	FILE *fp;
 	char avahi_config[80], tmp[8];
 	unsigned int i;
+	int first = 1;
 	unsigned int mwan_num = mwan_active_num();
 
 	snprintf(avahi_config, sizeof(avahi_config), "%s/%s", avahicfgpath, avahicfg);
@@ -608,8 +609,13 @@ void generate_mdns_config(void)
 
 	for (i = 1; i <= mwan_num; i++) {
 		get_wan_prefix(i, tmp, sizeof(tmp));
-		if ((check_wanup(tmp)) || (i == 1))
-			fprintf(fp, "%s%s", (i == 1 ? "" : ","), get_wanface(tmp));
+		const char *ifname = wireless_wan_ifname(tmp);
+		if (!*ifname && (check_wanup(tmp) || i == 1))
+			ifname = get_wanface(tmp);
+		if (*ifname) {
+			fprintf(fp, "%s%s", first ? "" : ",", ifname);
+			first = 0;
+		}
 	}
 
 	fprintf(fp, "\n"
@@ -1339,7 +1345,7 @@ void start_upnp(void)
 		lanmask = bridge_nvram_get(br, "netmask", key, sizeof(key));
 		lanifname = bridge_nvram_get(br, "ifname", key, sizeof(key));
 
-		if (nvram_match(upnp_lanN, "1") && *lanifname) {
+		if (nvram_match(upnp_lanN, "1") && *lanifname && *lanip && strcmp(lanip, "0.0.0.0") && *lanmask) {
 			fprintf(f, "listening_ip=%s\n", lanifname);
 
 			/* not implemented in GUI */
@@ -1417,6 +1423,7 @@ void start_zebra(void)
 	int i, enabled;
 	char lan_tx[32];
 	char lan_rx[32];
+	char lan_ipaddr[32];
 	char lan_ifname[32];
 	char lan_prefix[12];
 	const char *tx;
@@ -1460,7 +1467,8 @@ void start_zebra(void)
 	for (i = 0; i < BRIDGE_COUNT; ++i) {
 		ifname = bridge_nvram_get(i, "ifname", lan_ifname, sizeof(lan_ifname));
 
-		if (*ifname)
+		if (*ifname && *bridge_nvram_get(i, "ipaddr", lan_ipaddr, sizeof(lan_ipaddr)) &&
+		    !nvram_match(lan_ipaddr, "0.0.0.0"))
 			fprintf(fp, "network %s\n", ifname);
 	}
 
@@ -1476,7 +1484,8 @@ void start_zebra(void)
 		rx = nvram_safe_get(lan_rx);
 		ifname = bridge_nvram_get(i, "ifname", lan_ifname, sizeof(lan_ifname));
 
-		if (*ifname) {
+		if (*ifname && *bridge_nvram_get(i, "ipaddr", lan_ipaddr, sizeof(lan_ipaddr)) &&
+		    !nvram_match(lan_ipaddr, "0.0.0.0")) {
 			fprintf(fp, "interface %s\n", ifname);
 			if (*tx != '0')
 				fprintf(fp, "ip rip send version %s\n", tx);
@@ -1503,7 +1512,8 @@ void start_zebra(void)
 		rx = nvram_safe_get(lan_rx);
 		ifname = bridge_nvram_get(i, "ifname", lan_ifname, sizeof(lan_ifname));
 
-		if (*ifname) {
+		if (*ifname && *bridge_nvram_get(i, "ipaddr", lan_ipaddr, sizeof(lan_ipaddr)) &&
+		    !nvram_match(lan_ipaddr, "0.0.0.0")) {
 			if (*tx == '0')
 				fprintf(fp, "distribute-list private out %s\n", ifname);
 			if (*rx == '0')
@@ -1774,7 +1784,9 @@ void start_igmp_proxy(void)
 				snprintf(key, sizeof(key), "multicast_%s", lan_prefix);
 				lan_ifname = bridge_nvram_get(br, "ifname", igmp_buffer, sizeof(igmp_buffer));
 
-				if (nvram_match(key, "1") && *lan_ifname) {
+				if (nvram_match(key, "1") && *lan_ifname &&
+				    *bridge_nvram_get(br, "ipaddr", igmp_buffer, sizeof(igmp_buffer)) &&
+				    !nvram_match(igmp_buffer, "0.0.0.0")) {
 				/*
 				 * Configuration for Downstream Interface
 				 * Example:

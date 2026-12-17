@@ -125,6 +125,9 @@ void ipt_bwlimit(int chain)
 
 				lanX_ipaddr = (char *)bridge_nvram_get(i, "ipaddr", buffer, sizeof(buffer));
 				lanX_mask = (char *)bridge_nvram_get(i, "netmask", buffer, sizeof(buffer));
+				if (!*lanX_ipaddr || !strcmp(lanX_ipaddr, "0.0.0.0") || !*lanX_mask)
+					continue;
+
 
 				ipt_write("-A POSTROUTING ! -s %s/%s -d %s/%s -j MARK --set-mark 0x%d0/0xf0\n"
 				          "-A PREROUTING -s %s/%s ! -d %s/%s -j MARK --set-mark 0x%d0/0xf0\n",
