@@ -116,8 +116,8 @@ int wl_sta_prepare(void);
 void wl_sta_start(void);
 void wl_sta_stop(void);
 int wl_send_dif_event(const char *ifname, uint32 event);
-static int wireless_bridge(int unit, int subunit, const char *ifname);
 #endif
+static int wireless_bridge(int unit, int subunit, const char *ifname);
 
 enum {
 	RADIO_OFF = 0,
@@ -2043,7 +2043,6 @@ void do_static_routes(int add)
 	}
 }
 
-#ifdef TCONFIG_BCMWL6
 static int wireless_bridge(int unit, int subunit, const char *ifname)
 {
 	char key[32], nvif[32];
@@ -2055,25 +2054,36 @@ static int wireless_bridge(int unit, int subunit, const char *ifname)
 		snprintf(nvif, sizeof(nvif), "wl%d", unit);
 	for (bridge = 0; bridge < BRIDGE_COUNT; ++bridge) {
 		const char *members = bridge_nvram_get(bridge, "ifnames", key, sizeof(key));
-		if (find_in_list(members, ifname) || find_in_list(members, nvif))
+		if ((*ifname && find_in_list(members, ifname)) || find_in_list(members, nvif))
 			return bridge;
 	}
 	return -1;
 }
-#endif
 
 void hotplug_net(void)
 {
 	char *interface, *action;
 	char *lan_ifname = nvram_safe_get("lan_ifname");
+	int unit = -1, bridge;
+	char key[32];
 #ifdef TCONFIG_BCMWL6
-	int psta, unit = -1;
+	int psta;
 #endif
 
 	if (((interface = getenv("INTERFACE")) == NULL) || ((action = getenv("ACTION")) == NULL))
 		return;
 
 	logmsg(LOG_DEBUG, "*** %s: INTERFACE=%s ACTION=%s", __FUNCTION__, interface, action);
+	/* A dynamic WDS peer belongs to its parent radio's LAN. */
+	if (strncmp(interface, "wds", 3) == 0) {
+		if (wl_ioctl(interface, WLC_GET_INSTANCE, &unit, sizeof(unit)) < 0)
+			return;
+		bridge = wireless_bridge(unit, 0, nvram_safe_get(wl_nvname("ifname", unit, 0)));
+		if (bridge < 0)
+			return;
+		lan_ifname = bridge_nvram_get(bridge, "ifname", key, sizeof(key));
+	}
+
 
 #ifdef TCONFIG_BCMWL6
 	psta = wl_wlif_is_psta(interface);
