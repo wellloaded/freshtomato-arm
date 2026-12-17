@@ -945,19 +945,6 @@ function save() {
 		ferror.set((clients[1] || clients[0]).field, conflict, 0);
 		return;
 	}
-	var stations = 0;
-	for (var wan = 1; wan <= nvram.mwan_num; ++wan) {
-		var prefix = wanPrefix(wan - 1);
-		var sta = nvram[prefix+'_sta'];
-		if (!sta || nvram[prefix+'_proto'] == 'disabled') continue;
-		var index = wl_ifidxx(sta.substr(2));
-		if (stations && index >= 0 && nvram.wlc_ifname != wl_ifaces[index][0] &&
-		    E('_f_bridge_wlan'+index+'_to').value * 1 == WLAN_BRIDGE_NONE) {
-			ferror.set('_f_bridge_wlan'+index+'_to', 'Assign this radio to a LAN before using it as an additional wireless WAN.', 0);
-			return;
-		}
-		++stations;
-	}
 
 	var i, j, p, d, e, v = '';
 	var fom = E('t_fom');

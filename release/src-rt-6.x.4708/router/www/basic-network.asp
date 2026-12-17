@@ -1551,12 +1551,6 @@ REMOVE-END */
 			ok = 0;
 		}
 		else if (a.value) {
-			var index = wl_ifidxx(a.value.substr(2));
-			if (usedSta.length && index >= 0 && nvram.wlc_ifname != wl_ifaces[index][0] &&
-			    !clients.some(function(client) { return client.field.id == '_f_'+a.value+'_mode' && client.bridge; })) {
-				ferror.set(a, 'Assign this radio to a LAN in Advanced / VLAN before using it as an additional wireless WAN.', quiet || !ok);
-				ok = 0;
-			}
 			usedSta.push(a.value);
 		}
 		else if ((curr_mwan_num > 1 || clients.length) && !nvram['wan'+u+'_ifnameX'] &&

@@ -1170,6 +1170,9 @@ void start_lan_wl(void)
 					else
 						wl_ioctl(ifname, WLC_GET_INSTANCE, &unit, sizeof(unit));
 
+#ifdef TCONFIG_BCMWL6
+					if (is_wireless_wan_ifname(ifname)) continue;
+#endif
 					/* bring up interface */
 					if (ifconfig(ifname, IFUP | IFF_ALLMULTI, NULL, NULL) != 0)
 						continue;
@@ -1246,33 +1249,21 @@ void stop_wireless(void) {
 }
 
 void start_wireless(void) {
-#ifdef TCONFIG_BCMWL6
-	int sta_ready;
-#endif
 	char prefix[] = "wanXX";
-	char tmp[32];
-	char key[32];
-	const char *sta;
 	unsigned int unit;
 
 #ifdef TCONFIG_BCMWL6
-	if ((sta_ready = wl_sta_prepare()))
-		wl_sta_start();
+	wl_sta_prepare();
+	wl_sta_start();
 #endif
 	start_lan_wl();
 	start_nas();
 	restart_wl();
 
 	for (unit = 1; unit <= mwan_active_num(); ++unit) {
-		sta = wan_nvram_get(unit, "sta", tmp, sizeof(tmp));
-		if (!*sta || !prefix_nvram_get_int(sta, "radio", key, sizeof(key)) ||
-		    !prefix_nvram_match(sta, "mode", "sta", key, sizeof(key))
-#ifdef TCONFIG_BCMWL6
-		    || !sta_ready || !prefix_nvram_get_int(sta, "bss_enabled", key, sizeof(key))
-#endif
-		   )
-			continue;
 		get_wan_prefix(unit, prefix, sizeof(prefix));
+		if (!*wireless_wan_ifname(prefix))
+			continue;
 		logmsg(LOG_INFO, "wireless client WAN: starting %s (WL up)", prefix);
 		start_wan_if(prefix);
 		sleep(5);
@@ -1289,223 +1280,95 @@ void restart_wireless(void) {
 #ifdef TCONFIG_BCMWL6
 void wl_sta_start(void)
 {
-	char *wlc = NULL;
-	int unit = 0;
-	int r = -1;
+	char prefix[16];
+	unsigned int wan;
 
-	wlc = nvram_safe_get("wlc_ifname");
+	for (wan = 1; wan <= mwan_active_num(); ++wan) {
+		char *ifname;
+		int unit;
 
-	if (!strlen(wlc))
-		return;
-
-	/* Check wl interface */
-	if (wl_probe(wlc))
-		return;
-
-	/* get the instance number of the wl */
-	if (wl_ioctl(wlc, WLC_GET_INSTANCE, &unit, sizeof(unit)))
-		return;
-
-	/* bring up interface */
-	if (ifconfig(wlc, IFUP | IFF_ALLMULTI, NULL, NULL) != 0)
-		return;
-
-	r = eval("wlconf", wlc, "up"); /* wl iface up! */
-	if (r == 0) {
-		if (strncmp(wlc, "eth", 3) == 0) { /* check for main radio units */
-			eval("wl", "-i", wlc, "antdiv", nvram_safe_get(wl_nvname("antdiv", unit, 0)));
-			eval("wl", "-i", wlc, "txant", nvram_safe_get(wl_nvname("txant", unit, 0)));
-			eval("wl", "-i", wlc, "txpwr1", "-o", "-m", nvram_get_int(wl_nvname("txpwr", unit, 0)) ? nvram_safe_get(wl_nvname("txpwr", unit, 0)) : "-1");
-#ifdef TCONFIG_BCMARM
-			eval("wl", "-i", wlc, "interference", nvram_match(wl_nvname("phytype", unit, 0), "v") ? nvram_safe_get(wl_nvname("mitigation_ac", unit, 0)) : nvram_safe_get(wl_nvname("mitigation", unit, 0)));
-#else
-			eval("wl", "-i", wlc, "interference", nvram_safe_get(wl_nvname("mitigation", unit, 0)));
-#endif /* TCONFIG_BCMARM */
-#ifdef TCONFIG_BCMARM
-			if (nvram_match(wl_nvname("phytype", unit, 0), "v"))
-				eval("wl", "-i", wlc, "ldpc_cap", nvram_match(wl_nvname("optimizexbox", unit, 0), "1") ? "0" : "1"); /* driver default setting is ldpc_cap = 1 (On) --> optimizexbox disabled! */
-#endif
-
-			if (unit == 0) {
-				led(LED_WLAN, LED_ON); /* enable WLAN LED for 2.4 GHz */
-			}
-			else if (unit == 1) {
-				led(LED_5G, LED_ON); /* enable WLAN LED for 5 GHz */
-			}
+		get_wan_prefix(wan, prefix, sizeof(prefix));
+		ifname = wireless_wan_ifname(prefix);
+		if (!*ifname || wl_probe(ifname) ||
+		    wl_ioctl(ifname, WLC_GET_INSTANCE, &unit, sizeof(unit)) ||
+		    ifconfig(ifname, IFUP | IFF_ALLMULTI, NULL, NULL))
+			continue;
+		if (wlconf(ifname, unit, -1) == 0) {
+			eval("wlconf", ifname, "start");
+			if (unit == 0) led(LED_WLAN, LED_ON);
+			else if (unit == 1) led(LED_5G, LED_ON);
 #ifdef TCONFIG_AC3200
-			else if (unit == 2) {
-				led(LED_52G, LED_ON); /* enable WLAN LED for 2nd 5 GHz */
-			}
-#endif /* TCONFIG_AC3200 */
+			else if (unit == 2) led(LED_52G, LED_ON);
+#endif
 		}
-
-		xstart("radio", "join"); /* try connecting ... */
 	}
-	else
-		return;
-
-	eval("wlconf", wlc, "start"); /* start wl iface */
 }
 
 void wl_sta_stop(void)
 {
-	char *wlc = NULL;
-	int unit = 0;
+	char prefix[16], key[32], ifkey[32];
+	unsigned int wan;
 
-	wlc = nvram_safe_get("wlc_ifname");
+	/* Include disabled slots when stopping a previous configuration. */
+	for (wan = 1; wan <= mwan_configured_num(); ++wan) {
+		const char *sta;
+		char *ifname;
+		int unit;
 
-	if (!strlen(wlc))
-		return;
-
-	/* Check wl interface */
-	if (wl_probe(wlc))
-		return;
-
-	/* get the instance number of the wl */
-	if (wl_ioctl(wlc, WLC_GET_INSTANCE, &unit, sizeof(unit)))
-		return;
-
-	eval("wlconf", wlc, "down"); /* stop wl iface */
-
-	ifconfig(wlc, 0, NULL, NULL);
-
-	if (strncmp(wlc, "eth", 3) == 0) { /* check for main radio units */
-		if (unit == 0) {
-			led(LED_WLAN, LED_OFF); /* disable WLAN LED for 2.4 GHz */
-		}
-		else if (unit == 1) {
-			led(LED_5G, LED_OFF); /* disable WLAN LED for 5 GHz */
-		}
+		get_wan_prefix(wan, prefix, sizeof(prefix));
+		sta = prefix_nvram_get(prefix, "sta", key, sizeof(key));
+		if (!*sta)
+			continue;
+		ifname = prefix_nvram_get(sta, "ifname", ifkey, sizeof(ifkey));
+		if (!*ifname || wl_probe(ifname))
+			continue;
+		eval("wlconf", ifname, "down");
+		ifconfig(ifname, 0, NULL, NULL);
+		if (!wl_ioctl(ifname, WLC_GET_INSTANCE, &unit, sizeof(unit))) {
+			if (unit == 0) led(LED_WLAN, LED_OFF);
+			else if (unit == 1) led(LED_5G, LED_OFF);
 #ifdef TCONFIG_AC3200
-		else if (unit == 2) {
-			led(LED_52G, LED_OFF); /* disable WLAN LED for 2nd 5 GHz */
+			else if (unit == 2) led(LED_52G, LED_OFF);
+#endif
 		}
-#endif /* TCONFIG_AC3200 */
 	}
 }
 
 int wl_sta_prepare(void)
 {
-	int mwan_num;
-	int wan_unit;
-	char wan_prefix[] = "wanXX";
-	int wl_unit = 0;
-	int i;
-	char buffer[32];
-	char tmp[64];
-	char *wl_sta = NULL;
-	char *wlc = NULL;
-	int sta = 0;
-	char word[128], *next;
+	char prefix[16], key[32], members[256];
+	char first[IFNAMSIZ] = "";
+	char old[IFNAMSIZ];
+	unsigned int wan;
 
-	/* quick pre-check for non-sta setups (help FT with CTF on!) */
-	foreach (word, nvram_safe_get("wl_ifnames"), next) {
-		if (nvram_match(wl_nvname("mode", wl_unit, 0), "sta")) {
-			sta = 1; /* found! */
-		}
-		wl_unit++;
+	strlcpy(old, nvram_safe_get("wlc_ifname"), sizeof(old));
+	/* Retain the legacy marker without changing the saved LAN topology. */
+	for (wan = 1; wan <= mwan_active_num(); ++wan) {
+		const char *ifname;
+		get_wan_prefix(wan, prefix, sizeof(prefix));
+		store_wan_if_to_nvram(prefix);
+		ifname = wireless_wan_ifname(prefix);
+		if (!*first && *ifname)
+			strlcpy(first, ifname, sizeof(first));
 	}
 
-	if (sta) { /* quick pre-check found sta */
-		sta = 0; /* reset again - prepare for final check and nvram config (comes next) */
-	}
-	else { /* no sta setup found (anymore) */
-		goto CLEANUP;
-	}
-
-	mwan_num = mwan_active_num();
-
-	for (wan_unit = 1; wan_unit <= mwan_num; ++wan_unit) {
-		get_wan_prefix(wan_unit, wan_prefix, sizeof(wan_prefix));
-
-		store_wan_if_to_nvram(wan_prefix); /* prepare wan setup very early now! */
-
-		wl_sta = wan_nvram_get(wan_unit, "ifname", tmp, sizeof(tmp));
-
-		/* Check interface len */
-		if (!strlen(wl_sta))
-			continue;
-
-		/* Check for wl interface */
-		if (!wl_probe(wl_sta)) {
-
-			/* get the instance number of the wl */
-			if (wl_ioctl(wl_sta, WLC_GET_INSTANCE, &wl_unit, sizeof(wl_unit)))
-				return 0;
-
-			if (nvram_match(wl_nvname("mode", wl_unit, 0), "sta") &&
-			    nvram_match(wl_nvname("radio", wl_unit, 0), "1") &&
-			    nvram_match(wl_nvname("bss_enabled", wl_unit, 0), "1")) { /* check for sta interface */
-				logmsg(LOG_INFO, "Wireless WAN found: %s - wl%d", wl_sta, wl_unit);
-				sta = 1;
-				break;
-			}
-		}
-	}
-
-	/* check bridges and remove sta interface from the interface list */
-	if (sta) {
-		for (i = 0; i < BRIDGE_COUNT; i++) {
-			get_bridge_nvram_key(i, "ifname", buffer, sizeof(buffer));
-			if (strcmp(nvram_safe_get(buffer), "") != 0) { /* check brX */
-				get_bridge_nvram_key(i, "ifnames", buffer, sizeof(buffer));
-				snprintf(tmp, sizeof(tmp), "%s", nvram_safe_get(buffer));
-
-				if (!remove_from_list(wl_sta, tmp, sizeof(tmp))) {
-					nvram_set(buffer, tmp); /* save lanX_ifnames back to nvram without sta interface */
-					break;
-				}
-
-			}
-		}
-	}
-
-CLEANUP:
-	/* prepare & clean-up nvram */
-	/* case 1: new setup/interface */
-	if (sta && nvram_is_empty("wlc_ifname")) {
-		nvram_set("wlc_ifname", wl_sta); /* if not yet set, save to nvram */
-	}
-	/* case 2: setup/interface changed */
-	else if (sta && !nvram_match("wlc_ifname", wl_sta)) {
+	if (*old && !is_wireless_wan_ifname(old)) {
 		int unit = -1;
-
-		wlc = nvram_safe_get("wlc_ifname");
-		snprintf(tmp, sizeof(tmp), "%s", nvram_safe_get("lan_ifnames"));
-
-		wl_ioctl(wlc, WLC_GET_INSTANCE, &unit, sizeof(unit));
-		if (wireless_bridge(unit, 0, wlc) < 0 && !add_to_list(wlc, tmp, sizeof(tmp)))
-			nvram_set("lan_ifnames", tmp);
-		nvram_set("wlc_ifname", wl_sta);
-	}
-	/* case 3: no setup/interface change, restart */
-	else if (sta && nvram_match("wlc_ifname", wl_sta)) {
-		/* nothing to do so far! */
-	}
-	/* case 4: no client anymore */
-	else if (!sta && strlen(nvram_safe_get("wlc_ifname"))) {
-		int unit = -1;
-
-		wlc = nvram_safe_get("wlc_ifname");
-		snprintf(tmp, sizeof(tmp), "%s", nvram_safe_get("lan_ifnames"));
-
-		/* A former WAN radio may already have a new LAN assignment. */
-		wl_ioctl(wlc, WLC_GET_INSTANCE, &unit, sizeof(unit));
-		if (wireless_bridge(unit, 0, wlc) >= 0)
-			nvram_unset("wlc_ifname");
-		else if (!add_to_list(wlc, tmp, sizeof(tmp))) {
-			logmsg(LOG_INFO, "Wireless WAN disabled: add wireless interface %s back to br0 (default)", wlc);
-			nvram_set("lan_ifnames", tmp);
-			nvram_unset("wlc_ifname"); /* remove client interface again! */
+		wl_ioctl(old, WLC_GET_INSTANCE, &unit, sizeof(unit));
+		/* Preserve the historical br0 fallback for an unassigned former STA. */
+		if (wireless_bridge(unit, 0, old) < 0) {
+			if (strlcpy(members, bridge_nvram_get(0, "ifnames", key, sizeof(key)), sizeof(members)) < sizeof(members) &&
+			    !add_to_list(old, members, sizeof(members)))
+				nvram_set("lan_ifnames", members);
 		}
 	}
-	/* case 5: no client */
-	else {
-		/* nothing to do so far! */
-	}
-
-	return sta;
+	if (*first)
+		nvram_set("wlc_ifname", first);
+	else
+		nvram_unset("wlc_ifname");
+	return *first != '\0';
 }
+
 #endif /* TCONFIG_BCMWL6 */
 
 #ifdef TCONFIG_IPV6
@@ -1689,6 +1552,9 @@ void start_lan(void)
 						}
 					}
 
+#ifdef TCONFIG_BCMWL6
+					if (is_wireless_wan_ifname(ifname)) continue;
+#endif
 					/* bring up interface */
 					if (ifconfig(ifname, IFUP | IFF_ALLMULTI, NULL, NULL) != 0)
 						continue;

@@ -1045,12 +1045,6 @@ REMOVE-END */
 			ferror.set(field, 'Configure wireless WAN assignments in Basic / Network.', quiet || !ok);
 			ok = 0;
 		}
-		var radio = definedVIFidx(sta.substr(2));
-		if (field && assignedSta.length && radio >= 0 && nvram.wlc_ifname != vifs_defined[radio][1] &&
-		    vifs_defined[radio][11] * 1 == bridgeNone) {
-			ferror.set(field, 'Assign this radio to a LAN in Advanced / VLAN before using it as an additional wireless WAN.', quiet || !ok);
-			ok = 0;
-		}
 		assignedSta.push(sta);
 	}
 	for (var n = 0; n < clients.length; ++n) {
