@@ -940,11 +940,8 @@ function save() {
 		clients.push({mode: mode, physical: wl_sunit(uidx) < 0, bridge: nvram[prefix+'_ifname'] || '',
 		              l2: Number(wlan.value) != 0 && nvram[prefix+'_ipaddr'] == '0.0.0.0', hasVifs: hasVifs, field: wlan});
 	}
-	var conflict = wirelessClientConflict(clients, nvram.wan_proto != 'disabled');
-	if (conflict) {
-		ferror.set((clients[1] || clients[0]).field, conflict, 0);
+	if (!verifyWirelessClients(clients, nvram.wan_proto != 'disabled', 0))
 		return;
-	}
 
 	var i, j, p, d, e, v = '';
 	var fom = E('t_fom');

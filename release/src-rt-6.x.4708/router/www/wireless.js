@@ -367,17 +367,28 @@ function generate_wep(u) {
 }
 
 // Independent bridge uplinks require separate LAN bridges.
-function wirelessClientConflict(clients, routed) {
-	if (clients.some(function(client) { return !client.physical; }))
-		return 'Wireless uplinks must use physical radios.';
-	clients = clients.filter(function(client) { return client.mode != 'sta'; });
-	if (clients.some(function(client) { return client.mode == 'psta' && client.hasVifs; }))
-		return 'Disable virtual interfaces on Media Bridge radios.';
-	if (!clients.length) return '';
-	if (routed && clients.some(function(client) { return !client.l2; }))
-		return 'With WAN enabled, assign each wireless bridge radio to a separate secondary LAN with IP address 0.0.0.0 (L2 only).';
-	var bridges = clients.map(function(client) { return client.bridge; });
-	if (bridges.indexOf('') >= 0 || new Set(bridges).size != bridges.length)
-		return 'Assign each wireless bridge radio to a separate LAN bridge.';
-	return '';
+function verifyWirelessClients(clients, routed, quiet) {
+	var bridges = [];
+	for (var i = 0; i < clients.length; ++i) {
+		var client = clients[i];
+		var message = '';
+		if (!client.physical)
+			message = 'Wireless uplinks must use physical radios.';
+		else if (client.mode == 'sta')
+			continue;
+		else if (client.mode == 'psta' && client.hasVifs)
+			message = 'Disable virtual interfaces on Media Bridge radios.';
+		else if (!client.bridge)
+			message = 'Assign this wireless bridge radio to a LAN in Advanced / VLAN.';
+		else if (routed && !client.l2)
+			message = 'With WAN enabled, use a secondary LAN with IP address 0.0.0.0 (L2 only).';
+		else if (bridges.indexOf(client.bridge) >= 0)
+			message = 'Assign each wireless bridge radio to a separate LAN bridge.';
+		if (message) {
+			ferror.set(client.field, message, quiet);
+			return 0;
+		}
+		bridges.push(client.bridge);
+	}
+	return 1;
 }

@@ -1056,11 +1056,8 @@ REMOVE-END */
 			ok = 0;
 		}
 	}
-	var conflict = wirelessClientConflict(clients, activeWans > 0);
-	if (conflict) {
-		ferror.set((clients[1] || clients[0]).field, conflict, quiet || !ok);
+	if (!verifyWirelessClients(clients, activeWans > 0, quiet || !ok))
 		ok = 0;
-	}
 	return ok;
 }
 

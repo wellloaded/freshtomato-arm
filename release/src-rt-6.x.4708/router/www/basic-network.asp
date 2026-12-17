@@ -1532,11 +1532,8 @@ REMOVE-END */
 		clients.push({mode: b.value, physical: true, bridge: members.length == 1 ? 'br'+members[0][0] : '',
 		              l2: members.length == 1 && members[0][0] != 0 && members[0][2] == '0.0.0.0', hasVifs: hasVifs, field: b});
 	}
-	var conflict = wirelessClientConflict(clients, E('_wan_proto').value != 'disabled');
-	if (conflict) {
-		ferror.set((clients[1] || clients[0]).field, conflict, quiet || !ok);
+	if (!verifyWirelessClients(clients, E('_wan_proto').value != 'disabled', quiet || !ok))
 		ok = 0;
-	}
 	var usedSta = [];
 	for (uidx = 1; uidx <= curr_mwan_num; ++uidx) {
 		u = (uidx > 1) ? uidx : '';
