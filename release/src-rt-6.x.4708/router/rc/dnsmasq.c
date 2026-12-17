@@ -48,12 +48,13 @@ const char resolvcfgrom[] = "/rom/etc/resolv.conf";
 
 pid_t pid_dnsmasq = -1;
 static void start_dnsmasq_wet(void);
+static unsigned char bridge_uplinks[BRIDGE_COUNT];
 
-static int needs_bridge_dns(int idx, int unit, int subunit, void *param)
+static int bridge_has_uplink(int idx, int unit, int subunit, void *param)
 {
 	char ifname[32], nvif[16], key[32];
-	unsigned int br;
-	const int *routed = param;
+	unsigned int bridge;
+	unsigned char *uplinks = param;
 
 	if ((!is_wet(idx, unit, subunit, param)
 #ifdef TCONFIG_BCMWL6
@@ -64,21 +65,17 @@ static int needs_bridge_dns(int idx, int unit, int subunit, void *param)
 	    (subunit > 0 && !nvram_match(wl_nvname("bss_enabled", unit, subunit), "1")))
 		return 0;
 
-	if (!*routed || subunit > 0)
-		return 1;
-
-	/* Never offer DHCP to the upstream of a transparent wireless bridge. */
-	strlcpy(ifname, nvram_safe_get(wl_nvname("ifname", unit, 0)), sizeof(ifname));
-	snprintf(nvif, sizeof(nvif), "wl%d", unit);
-	for (br = 0; br < BRIDGE_COUNT; ++br) {
-		const char *members = bridge_nvram_get(br, "ifnames", key, sizeof(key));
-		if (find_in_list(members, nvif) || (*ifname && find_in_list(members, ifname))) {
-			if (br == 0 || strcmp(bridge_nvram_get(br, "ipaddr", key, sizeof(key)), "0.0.0.0"))
-				return 1;
-		}
+	strlcpy(ifname, nvram_safe_get(wl_nvname("ifname", unit, subunit)), sizeof(ifname));
+	if (subunit > 0)
+		snprintf(nvif, sizeof(nvif), "wl%d.%d", unit, subunit);
+	else
+		snprintf(nvif, sizeof(nvif), "wl%d", unit);
+	for (bridge = 0; bridge < BRIDGE_COUNT; ++bridge) {
+		const char *members = bridge_nvram_get(bridge, "ifnames", key, sizeof(key));
+		if (find_in_list(members, nvif) || (*ifname && find_in_list(members, ifname)))
+			uplinks[bridge] = 1;
 	}
-
-	return 0; /* Normal dnsmasq already excludes L2-only bridges. */
+	return 1;
 }
 
 static int bridge_has_l3(unsigned int bridge)
@@ -89,7 +86,13 @@ static int bridge_has_l3(unsigned int bridge)
 	return (*ipaddr && (strcmp(ipaddr, "0.0.0.0") != 0));
 }
 
-static void write_l2_bridge_exclusions(FILE *f)
+static int bridge_serves_dhcp(unsigned int bridge)
+{
+	/* Upstream DHCP and RAs must never compete with Tomato on an extended LAN. */
+	return bridge_has_l3(bridge) && !bridge_uplinks[bridge];
+}
+
+static void write_bridge_exclusions(FILE *f)
 {
 	unsigned int bridge;
 	char key[32];
@@ -97,8 +100,12 @@ static void write_l2_bridge_exclusions(FILE *f)
 
 	for (bridge = 0; bridge < BRIDGE_COUNT; bridge++) {
 		ifname = bridge_nvram_get(bridge, "ifname", key, sizeof(key));
-		if ((*ifname) && (strncmp(ifname, "br", 2) == 0) && !bridge_has_l3(bridge))
+		if (!*ifname || strncmp(ifname, "br", 2))
+			continue;
+		if (!bridge_has_l3(bridge))
 			fprintf(f, "except-interface=%s\n", ifname);
+		else if (!bridge_serves_dhcp(bridge))
+			fprintf(f, "no-dhcp-interface=%s\n", ifname);
 	}
 }
 
@@ -306,7 +313,7 @@ static void write_dhcp_ignore(FILE *f)
 
 	/* ignore DHCP requests from unknown devices for given LAN */
 	for (i = 0; i < BRIDGE_COUNT; i++) {
-		if (!bridge_has_l3(i))
+		if (!bridge_serves_dhcp(i))
 			continue;
 
 		snprintf(buf, sizeof(buf), (i == 0 ? "dhcpd_ostatic" : "dhcpd%u_ostatic"), i);
@@ -351,7 +358,7 @@ static void write_dhcp_ranges(FILE *f, int *do_dhcpd_hosts, int *do_dns_ptr, cha
 		if (!bridge_has_l3(br) || !*nvram_safe_get(lanN_ifname))
 			continue;
 
-		do_dhcpd = nvram_match(lanN_proto, "dhcp");
+		do_dhcpd = bridge_serves_dhcp(br) && nvram_match(lanN_proto, "dhcp");
 		if (do_dhcpd) {
 			(*do_dhcpd_hosts)++;
 
@@ -547,7 +554,7 @@ static int dmz_dhcp_enabled_for_ip(const char *ip, const struct in_addr *addr, c
 			continue;
 
 		get_bridge_nvram_key(i, "proto", protokey, sizeof(protokey));
-		if (!nvram_match(protokey, "dhcp"))
+		if (!bridge_serves_dhcp(i) || !nvram_match(protokey, "dhcp"))
 			return 0;
 
 		get_bridge_nvram_key(i, "ipaddr", ipkey, sizeof(ipkey));
@@ -788,7 +795,7 @@ static void write_ipv6_config(FILE *f)
 
 		for (bridge = 0; bridge < BRIDGE_COUNT; bridge++) {
 			ifname = bridge_nvram_get(bridge, "ifname", key, sizeof(key));
-			if (bridge_has_l3(bridge) && (*ifname) && (strncmp(ifname, "br", 2) == 0)) {
+			if (bridge_serves_dhcp(bridge) && (*ifname) && (strncmp(ifname, "br", 2) == 0)) {
 				have_l3_bridge = 1;
 				break;
 			}
@@ -829,7 +836,7 @@ static void write_ipv6_config(FILE *f)
 		fprintf(f, "enable-ra\n");
 		for (bridge = 0; bridge < BRIDGE_COUNT; bridge++) {
 			ifname = bridge_nvram_get(bridge, "ifname", key, sizeof(key));
-			if (!bridge_has_l3(bridge) || !*ifname || (strncmp(ifname, "br", 2) != 0))
+			if (!bridge_serves_dhcp(bridge) || !*ifname || (strncmp(ifname, "br", 2) != 0))
 				continue;
 
 			if (nvram_get_int("ipv6_fast_ra"))
@@ -900,7 +907,7 @@ static void write_tftp_config(FILE *f)
 			snprintf(key, sizeof(key), (i == 0 ? "dnsmasq_pxelan" : "dnsmasq_pxelan%u"), i);
 			get_bridge_nvram_key(i, "ifname", lan_ifname, sizeof(lan_ifname));
 
-			if (bridge_has_l3(i) && nvram_get_int(key) && strlen(nvram_safe_get(lan_ifname)) > 0) {
+			if (bridge_serves_dhcp(i) && nvram_get_int(key) && strlen(nvram_safe_get(lan_ifname)) > 0) {
 				get_bridge_nvram_key(i, "ipaddr", lan_ip, sizeof(lan_ip));
 				fprintf(f, "dhcp-boot=pxelinux.0,,%s\n", nvram_safe_get(lan_ip));
 			}
@@ -980,7 +987,7 @@ static void start_dnsmasq_wet(void)
 void start_dnsmasq(void) {
 	FILE *f;
 	FILE *hf = NULL;
-	int mwan_num, do_dhcpd_hosts = 0;
+	int mwan_num, bridge_mode, do_dhcpd_hosts = 0;
 	int do_dns = nvram_get_int("dhcpd_dmdns");
 	char sdhcp_lease[32] = "";
 
@@ -988,7 +995,11 @@ void start_dnsmasq(void) {
 		return;
 
 	mwan_num = mwan_active_num();
-	if (foreach_wif(1, &mwan_num, needs_bridge_dns)) {
+	/* Take one snapshot for all writers; foreach_wif probes the wireless driver. */
+	memset(bridge_uplinks, 0, sizeof(bridge_uplinks));
+	bridge_mode = foreach_wif(1, bridge_uplinks, bridge_has_uplink);
+	/* Preserve the DNS-only bridge appliance behavior when routing is disabled. */
+	if (!mwan_num && bridge_mode) {
 		logmsg(LOG_INFO, "starting dnsmasq without DHCP for wireless bridge mode");
 		start_dnsmasq_wet();
 		return;
@@ -1004,7 +1015,7 @@ void start_dnsmasq(void) {
 		mwan_num = 1;
 
 	write_basic_config(f);
-	write_l2_bridge_exclusions(f);
+	write_bridge_exclusions(f);
 	write_tor_dns(f);
 	write_wan_dns(f, mwan_num);
 	write_dhcp_ignore(f);
