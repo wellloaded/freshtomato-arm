@@ -1028,13 +1028,15 @@ static void nat_table(void)
 #endif
 
 	for (j = 1; j <= mwan_count; j++) {
+		char sta_key[32];
 		get_wan_prefix(j, name, sizeof(name));
 		proto = get_wanx_proto(name);
 		if ((proto != WP_PPPOE) && (proto != WP_DHCP) && (proto != WP_STATIC))
 			continue;
 
 		b = prefix_nvram_get(name, "modem_ipaddr", key, sizeof(key));
-		if ((!b) || (!*b) || (nvram_match(key, "0.0.0.0")) || (foreach_wif(1, NULL, is_sta)))
+		if ((!b) || (!*b) || (nvram_match(key, "0.0.0.0")) ||
+		    *prefix_nvram_get(name, "sta", sta_key, sizeof(sta_key)))
 			continue;
 
 		ipt_write("-A POSTROUTING -o %s -d %s -j MASQUERADE\n",

@@ -49,23 +49,36 @@ const char resolvcfgrom[] = "/rom/etc/resolv.conf";
 pid_t pid_dnsmasq = -1;
 static void start_dnsmasq_wet(void);
 
-static int check_bridge_modes(void) {
-	/* check wireless ethernet bridge (wet) after stop_dnsmasq() */
-	if (foreach_wif(1, NULL, is_wet)) {
-		logmsg(LOG_INFO, "starting dnsmasq for wireless ethernet bridge mode");
-		start_dnsmasq_wet();
-		return 1;
-	}
-#ifdef TCONFIG_BCMWL6
-	/* check media bridge (psta) after stop_dnsmasq() */
-	if (foreach_wif(1, NULL, is_psta)) {
-		logmsg(LOG_INFO, "starting dnsmasq for media bridge mode");
-		start_dnsmasq_wet();
-		return 1;
-	}
-#endif /* TCONFIG_BCMWL6 */
+static int needs_bridge_dns(int idx, int unit, int subunit, void *param)
+{
+	char ifname[32], nvif[16], key[32];
+	unsigned int br;
+	const int *routed = param;
 
-	return 0;
+	if ((!is_wet(idx, unit, subunit, param)
+#ifdef TCONFIG_BCMWL6
+	     && !is_psta(idx, unit, subunit, param)
+#endif
+	    ) || !nvram_match(wl_nvname("radio", unit, 0), "1") ||
+	    nvram_match(wl_nvname("net_mode", unit, 0), "disabled") ||
+	    (subunit > 0 && !nvram_match(wl_nvname("bss_enabled", unit, subunit), "1")))
+		return 0;
+
+	if (!*routed || subunit > 0)
+		return 1;
+
+	/* Never offer DHCP to the upstream of a transparent wireless bridge. */
+	strlcpy(ifname, nvram_safe_get(wl_nvname("ifname", unit, 0)), sizeof(ifname));
+	snprintf(nvif, sizeof(nvif), "wl%d", unit);
+	for (br = 0; br < BRIDGE_COUNT; ++br) {
+		const char *members = bridge_nvram_get(br, "ifnames", key, sizeof(key));
+		if (find_in_list(members, nvif) || (*ifname && find_in_list(members, ifname))) {
+			if (br == 0 || strcmp(bridge_nvram_get(br, "ipaddr", key, sizeof(key)), "0.0.0.0"))
+				return 1;
+		}
+	}
+
+	return 0; /* Normal dnsmasq already excludes L2-only bridges. */
 }
 
 static int bridge_has_l3(unsigned int bridge)
@@ -974,15 +987,18 @@ void start_dnsmasq(void) {
 	if (serialize_restart("dnsmasq", 1))
 		return;
 
-	if (check_bridge_modes())
+	mwan_num = mwan_active_num();
+	if (foreach_wif(1, &mwan_num, needs_bridge_dns)) {
+		logmsg(LOG_INFO, "starting dnsmasq without DHCP for wireless bridge mode");
+		start_dnsmasq_wet();
 		return;
+	}
 
 	if ((f = fopen(dmcfg, "w")) == NULL) {
 		logerr(__FUNCTION__, __LINE__, dmcfg);
 		return;
 	}
 
-	mwan_num = mwan_active_num();
 	/* WAN0 stores static DNS settings even when WAN is disabled. */
 	if (mwan_num == 0)
 		mwan_num = 1;

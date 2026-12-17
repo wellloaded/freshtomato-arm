@@ -116,6 +116,7 @@ int wl_sta_prepare(void);
 void wl_sta_start(void);
 void wl_sta_stop(void);
 int wl_send_dif_event(const char *ifname, uint32 event);
+static int wireless_bridge(int unit, int subunit, const char *ifname);
 #endif
 
 enum {
@@ -227,6 +228,35 @@ static void bridges_block_all_ipv6(void)
 	eval("ebtables", "-I", "INPUT", "-p", "IPv6", "-j", "DROP");
 	eval("ebtables", "-I", "FORWARD", "-p", "IPv6", "-j", "DROP");
 	eval("ebtables", "-I", "OUTPUT", "-p", "IPv6", "-j", "DROP");
+}
+
+static int block_wet_bridge_ipv6(int idx, int unit, int subunit, void *param)
+{
+	char ifname[32], nvif[32], key[32], lan[32];
+	unsigned int bridge;
+
+	if (!is_wet(idx, unit, subunit, param) ||
+	    !nvram_match(wl_nvname("radio", unit, 0), "1") ||
+	    nvram_match(wl_nvname("net_mode", unit, 0), "disabled"))
+		return 0;
+	strlcpy(ifname, nvram_safe_get(wl_nvname("ifname", unit, subunit)), sizeof(ifname));
+	if (subunit > 0)
+		snprintf(nvif, sizeof(nvif), "wl%d.%d", unit, subunit);
+	else
+		snprintf(nvif, sizeof(nvif), "wl%d", unit);
+	for (bridge = 0; bridge < BRIDGE_COUNT; ++bridge) {
+		const char *members = bridge_nvram_get(bridge, "ifnames", key, sizeof(key));
+		if (!find_in_list(members, ifname) && !find_in_list(members, nvif)) continue;
+		strlcpy(lan, bridge_nvram_get(bridge, "ifname", key, sizeof(key)), sizeof(lan));
+		if (!*lan) return 1;
+		if (eval("ebtables", "-I", "INPUT", "--logical-in", lan, "-p", "IPv6", "-j", "DROP") ||
+		    eval("ebtables", "-I", "FORWARD", "--logical-in", lan, "-p", "IPv6", "-j", "DROP") ||
+		    eval("ebtables", "-I", "FORWARD", "--logical-out", lan, "-p", "IPv6", "-j", "DROP") ||
+		    eval("ebtables", "-I", "OUTPUT", "--logical-out", lan, "-p", "IPv6", "-j", "DROP"))
+			return 1;
+		return 0;
+	}
+	return 1;
 }
 #endif /* defined(TCONFIG_EBTABLES) && (defined(TCONFIG_BCMARM) || !defined(TCONFIG_BCMWL6)) */
 
@@ -879,9 +909,9 @@ void restart_wl(void)
 #endif
 
 #if defined(TCONFIG_EBTABLES) && (defined(TCONFIG_BCMARM) || !defined(TCONFIG_BCMWL6)) /* for all branches, except SDK6 mips (RT-AC) */
-	/* check for wireless ethernet bridge mode (wet) and block IPv6 */
-	if (foreach_wif(1, NULL, is_wet)) {
-		logmsg(LOG_INFO, "No IPv6 support for wireless ethernet bridge mode");
+	/* Keep unsupported WEB IPv6 off its bridge, including on mixed bridge setups. */
+	if (foreach_wif(1, NULL, block_wet_bridge_ipv6)) {
+		logmsg(LOG_WARNING, "Could not isolate WEB IPv6; blocking IPv6 on all bridges");
 		bridges_block_all_ipv6();
 	}
 #endif
@@ -1071,6 +1101,22 @@ void stop_lan_wl(void)
 
 }
 
+static int is_wireless_wan_ifname(const char *ifname)
+{
+	char prefix[16], key[32];
+	unsigned int unit;
+
+	for (unit = 1; unit <= mwan_active_num(); ++unit) {
+		const char *name;
+		get_wan_prefix(unit, prefix, sizeof(prefix));
+		name = wireless_wan_ifname(prefix);
+		if (*name && (!strcmp(ifname, name) ||
+		    !strcmp(ifname, prefix_nvram_get(prefix, "sta", key, sizeof(key)))))
+			return 1;
+	}
+	return 0;
+}
+
 void start_lan_wl(void)
 {
 	char *lan_ifname;
@@ -1164,6 +1210,7 @@ void start_lan_wl(void)
 						)
 							continue;
 					}
+					if (is_wireless_wan_ifname(ifname)) continue;
 					eval("brctl", "addif", lan_ifname, ifname);
 #ifdef TCONFIG_EMF
 					if (nvram_get_int("emf_enable"))
@@ -1181,9 +1228,14 @@ void start_lan_wl(void)
 
 void stop_wireless(void) {
 	char prefix[] = "wanXX";
+	char tmp[32];
+	unsigned int unit;
 
 	stop_nas();
-	if (get_sta_wan_prefix(prefix, sizeof(prefix))) { /* wl client will be down */
+	for (unit = 1; unit <= mwan_configured_num(); ++unit) {
+		if (!*wan_nvram_get(unit, "sta", tmp, sizeof(tmp)))
+			continue;
+		get_wan_prefix(unit, prefix, sizeof(prefix));
 		logmsg(LOG_INFO, "wireless client WAN: stopping %s (WL down)", prefix);
 		stop_wan_if(prefix);
 	}
@@ -1195,23 +1247,32 @@ void stop_wireless(void) {
 
 void start_wireless(void) {
 #ifdef TCONFIG_BCMWL6
-	int ret = 0;
+	int sta_ready;
 #endif
 	char prefix[] = "wanXX";
+	char tmp[32];
+	char key[32];
+	const char *sta;
+	unsigned int unit;
 
 #ifdef TCONFIG_BCMWL6
-	if ((ret = wl_sta_prepare()))
+	if ((sta_ready = wl_sta_prepare()))
 		wl_sta_start();
 #endif
 	start_lan_wl();
 	start_nas();
 	restart_wl();
 
-	if (1 &&
+	for (unit = 1; unit <= mwan_active_num(); ++unit) {
+		sta = wan_nvram_get(unit, "sta", tmp, sizeof(tmp));
+		if (!*sta || !prefix_nvram_get_int(sta, "radio", key, sizeof(key)) ||
+		    !prefix_nvram_match(sta, "mode", "sta", key, sizeof(key))
 #ifdef TCONFIG_BCMWL6
-	    ret &&
+		    || !sta_ready || !prefix_nvram_get_int(sta, "bss_enabled", key, sizeof(key))
 #endif
-	    get_sta_wan_prefix(prefix, sizeof(prefix))) { /* wl client up again */
+		   )
+			continue;
+		get_wan_prefix(unit, prefix, sizeof(prefix));
 		logmsg(LOG_INFO, "wireless client WAN: starting %s (WL up)", prefix);
 		start_wan_if(prefix);
 		sleep(5);
@@ -1407,13 +1468,15 @@ CLEANUP:
 	}
 	/* case 2: setup/interface changed */
 	else if (sta && !nvram_match("wlc_ifname", wl_sta)) {
+		int unit = -1;
+
 		wlc = nvram_safe_get("wlc_ifname");
 		snprintf(tmp, sizeof(tmp), "%s", nvram_safe_get("lan_ifnames"));
 
-		if (!add_to_list(wlc, tmp, sizeof(tmp))) {
+		wl_ioctl(wlc, WLC_GET_INSTANCE, &unit, sizeof(unit));
+		if (wireless_bridge(unit, 0, wlc) < 0 && !add_to_list(wlc, tmp, sizeof(tmp)))
 			nvram_set("lan_ifnames", tmp);
-			nvram_set("wlc_ifname", wl_sta); /* save new client interface to nvram */
-		}
+		nvram_set("wlc_ifname", wl_sta);
 	}
 	/* case 3: no setup/interface change, restart */
 	else if (sta && nvram_match("wlc_ifname", wl_sta)) {
@@ -1421,10 +1484,16 @@ CLEANUP:
 	}
 	/* case 4: no client anymore */
 	else if (!sta && strlen(nvram_safe_get("wlc_ifname"))) {
+		int unit = -1;
+
 		wlc = nvram_safe_get("wlc_ifname");
 		snprintf(tmp, sizeof(tmp), "%s", nvram_safe_get("lan_ifnames"));
 
-		if (!add_to_list(wlc, tmp, sizeof(tmp))) {
+		/* A former WAN radio may already have a new LAN assignment. */
+		wl_ioctl(wlc, WLC_GET_INSTANCE, &unit, sizeof(unit));
+		if (wireless_bridge(unit, 0, wlc) >= 0)
+			nvram_unset("wlc_ifname");
+		else if (!add_to_list(wlc, tmp, sizeof(tmp))) {
 			logmsg(LOG_INFO, "Wireless WAN disabled: add wireless interface %s back to br0 (default)", wlc);
 			nvram_set("lan_ifnames", tmp);
 			nvram_unset("wlc_ifname"); /* remove client interface again! */
@@ -1626,11 +1695,11 @@ void start_lan(void)
 
 					/* set the logical bridge address to that of the first interface OR Media Bridge interface address! */
 					strlcpy(ifr.ifr_name, lan_ifname, IFNAMSIZ);
-					if ((!hwaddrset) ||
+					if (!is_wireless_wan_ifname(ifname) && ((!hwaddrset) ||
 #ifdef TCONFIG_BCMWL6
 					    (is_psta_client(unit, subunit)) ||
 #endif
-					    (ioctl(sfd, SIOCGIFHWADDR, &ifr) == 0 && memcmp(ifr.ifr_hwaddr.sa_data, "\0\0\0\0\0\0", ETHER_ADDR_LEN) == 0)) {
+					    (ioctl(sfd, SIOCGIFHWADDR, &ifr) == 0 && memcmp(ifr.ifr_hwaddr.sa_data, "\0\0\0\0\0\0", ETHER_ADDR_LEN) == 0))) {
 						strlcpy(ifr.ifr_name, ifname, IFNAMSIZ);
 						if (ioctl(sfd, SIOCGIFHWADDR, &ifr) == 0) {
 							strlcpy(ifr.ifr_name, lan_ifname, IFNAMSIZ);
@@ -1704,6 +1773,7 @@ void start_lan(void)
 						)
 							continue;
 					}
+					if (is_wireless_wan_ifname(ifname)) continue;
 					eval("brctl", "addif", lan_ifname, ifname);
 #ifdef TCONFIG_EMF
 					if (nvram_get_int("emf_enable"))
@@ -1952,13 +2022,15 @@ void do_static_routes(int add)
 	free(buf);
 
 	for (i = 1; i <= mwan_num; i++) {
+		char sta_key[32];
 		get_wan_prefix(i, name, sizeof(name));
 		proto = get_wanx_proto(name);
 		if ((proto != WP_PPPOE) && (proto != WP_DHCP) && (proto != WP_STATIC))
 			continue;
 
 		modem_ip = prefix_nvram_get(name, "modem_ipaddr", if_key, sizeof(if_key));
-		if ((!modem_ip) || (!*modem_ip) || (nvram_match(if_key, "0.0.0.0")) || (foreach_wif(1, NULL, is_sta)))
+		if ((!modem_ip) || (!*modem_ip) || (nvram_match(if_key, "0.0.0.0")) ||
+		    *prefix_nvram_get(name, "sta", sta_key, sizeof(sta_key)))
 			continue;
 
 		end = rindex(modem_ip, '.') + 1;
@@ -1970,12 +2042,31 @@ void do_static_routes(int add)
 	}
 }
 
+#ifdef TCONFIG_BCMWL6
+static int wireless_bridge(int unit, int subunit, const char *ifname)
+{
+	char key[32], nvif[32];
+	unsigned int bridge;
+
+	if (subunit > 0)
+		snprintf(nvif, sizeof(nvif), "wl%d.%d", unit, subunit);
+	else
+		snprintf(nvif, sizeof(nvif), "wl%d", unit);
+	for (bridge = 0; bridge < BRIDGE_COUNT; ++bridge) {
+		const char *members = bridge_nvram_get(bridge, "ifnames", key, sizeof(key));
+		if (find_in_list(members, ifname) || find_in_list(members, nvif))
+			return bridge;
+	}
+	return -1;
+}
+#endif
+
 void hotplug_net(void)
 {
 	char *interface, *action;
 	char *lan_ifname = nvram_safe_get("lan_ifname");
 #ifdef TCONFIG_BCMWL6
-	int psta;
+	int psta, unit = -1;
 #endif
 
 	if (((interface = getenv("INTERFACE")) == NULL) || ((action = getenv("ACTION")) == NULL))
@@ -1985,6 +2076,17 @@ void hotplug_net(void)
 
 #ifdef TCONFIG_BCMWL6
 	psta = wl_wlif_is_psta(interface);
+	if (psta && wl_ioctl(interface, WLC_GET_INSTANCE, &unit, sizeof(unit)) < 0)
+		unit = -1;
+#ifdef TCONFIG_EMF
+	if (psta) {
+		int bridge = -1;
+		char key[32];
+		if (unit >= 0)
+			bridge = wireless_bridge(unit, 0, nvram_safe_get(wl_nvname("ifname", unit, 0)));
+		lan_ifname = bridge < 0 ? NULL : bridge_nvram_get(bridge, "ifname", key, sizeof(key));
+	}
+#endif
 #endif
 
 	if (((strncmp(interface, "wds", 3) == 0)
@@ -1998,7 +2100,7 @@ void hotplug_net(void)
 		ifconfig(interface, IFUP, NULL, NULL);
 
 #ifdef TCONFIG_EMF
-		if (nvram_get_int("emf_enable")) {
+		if (lan_ifname && nvram_get_int("emf_enable")) {
 			eval("emf", "add", "iface", lan_ifname, interface);
 			emf_mfdb_update(lan_ifname, interface, 1);
 			emf_uffp_update(lan_ifname, interface, 1);
@@ -2008,8 +2110,15 @@ void hotplug_net(void)
 #ifdef TCONFIG_BCMWL6
 		/* Indicate interface create event to eapd */
 		if (psta) {
-			logmsg(LOG_DEBUG, "*** %s: send dif event to %s", __FUNCTION__, interface);
-			wl_send_dif_event(interface, 0);
+			/* These proxy interfaces need no NAS authentication. eapd may be stopped. */
+			if (unit >= 0 && (nvram_match(wl_nvname("security_mode", unit, 0), "disabled") ||
+			                  nvram_match(wl_nvname("security_mode", unit, 0), "wep"))) {
+				if (eval("wlconf", interface, "security") != 0 ||
+				    wl_iovar_setint(interface, "psta_allow_join", 1) != 0)
+					logmsg(LOG_WARNING, "Unable to prepare Media Bridge proxy %s", interface);
+			}
+			else
+				wl_send_dif_event(interface, 0);
 			return;
 		}
 #endif
@@ -2028,7 +2137,7 @@ void hotplug_net(void)
 		wl_send_dif_event(interface, 1);
 
 #ifdef TCONFIG_EMF
-		if (nvram_get_int("emf_enable"))
+		if (lan_ifname && nvram_get_int("emf_enable"))
 			eval("emf", "del", "iface", lan_ifname, interface);
 #endif /* TCONFIG_EMF */
 	}
@@ -2165,6 +2274,15 @@ static int check_wl_client(char *ifname, int unit, int subunit)
 	return (associated && authorized);
 }
 
+#ifdef TCONFIG_BCMWL6
+static int other_wl_client(int idx, int unit, int subunit, void *param)
+{
+	return unit != *(int *)param && wl_client(unit, subunit) &&
+	       nvram_match(wl_nvname("radio", unit, 0), "1") &&
+	       !nvram_match(wl_nvname("net_mode", unit, 0), "disabled");
+}
+#endif
+
 static int radio_join(int idx, int unit, int subunit, void *param)
 {
 	int i, stacheck_connect, stacheck;
@@ -2217,9 +2335,11 @@ static int radio_join(int idx, int unit, int subunit, void *param)
 
 				/* check next arping cycle for psta (MediaBridge) */
 				if (!strcmp(nvram_safe_get(wl_nvname("mode", unit, subunit)), "psta") && ((arp_count++) >= STA_ARPING_FREQ)) {
+					int bridge;
 					arp_count = 0; /* reset */
 					logmsg(LOG_DEBUG, "*** %s: MediaBridge - ARPING cycle (%d sec)", __FUNCTION__, ((STA_ARPING_FREQ + 1) * stacheck));
-					send_arpreq();
+					bridge = wireless_bridge(unit, subunit, ifname);
+					if (bridge >= 0) send_arpreq(bridge);
 				}
 #endif /* TCONFIG_BCMWL6 */
 			}
@@ -2230,8 +2350,9 @@ static int radio_join(int idx, int unit, int subunit, void *param)
 					logmsg(LOG_INFO, "MediaBridge (%s) disconnected - try to recover", ifname);
 					bss_down_count = 0; /* reset */
 
-					/* reinitialize wl */
-					start_service("wireless");
+					/* Rejoin locally when restarting wireless would bring another uplink down. */
+					if (!foreach_wif(0, &unit, other_wl_client))
+						start_service("wireless");
 				}
 #endif /* TCONFIG_BCMWL6 */
 				eval("wl", "-i", ifname, "disassoc");
@@ -2269,6 +2390,7 @@ static int radio_join(int idx, int unit, int subunit, void *param)
 			sleep(stacheck);
 		}
 		unlink(f);
+		_exit(0); /* Do not continue the parent's wireless interface loop. */
 	}
 
 	return 1;

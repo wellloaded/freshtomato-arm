@@ -740,10 +740,27 @@ void create_wanx_mac(char *prefix, int mac_plus)
 	logmsg(LOG_INFO, "Create and save wanX mac address - WAN: %s - Address: %s", prefix, buffer);
 }
 
+/* An assigned WAN owns its radio only while the STA configuration is enabled. */
+char *wireless_wan_ifname(const char *prefix)
+{
+	char key[32];
+	const char *sta = prefix_nvram_get(prefix, "sta", key, sizeof(key));
+
+	if (!*sta || !prefix_nvram_match(sta, "mode", "sta", key, sizeof(key)) ||
+	    !prefix_nvram_get_int(sta, "radio", key, sizeof(key)) ||
+	    prefix_nvram_match(sta, "net_mode", "disabled", key, sizeof(key))
+#ifdef TCONFIG_BCMWL6
+	    || !prefix_nvram_get_int(sta, "bss_enabled", key, sizeof(key))
+#endif
+	   )
+		return "";
+
+	return prefix_nvram_get(sta, "ifname", key, sizeof(key));
+}
+
 void store_wan_if_to_nvram(char *prefix)
 {
 	char *p = NULL;
-	char *w = NULL;
 	char buf[64];
 	int wan_unit;
 	int vid;
@@ -791,8 +808,7 @@ void store_wan_if_to_nvram(char *prefix)
 		set_mac(p, tmp, (wan_unit + 15));
 	}
 	else { /* Wireless client as wan */
-		w = prefix_nvram_get(prefix, "sta", tmp, sizeof(tmp));
-		p = prefix_nvram_get(w, "ifname", tmp, sizeof(tmp));
+		p = wireless_wan_ifname(prefix);
 	}
 	/* Store interface name to nvram */
 	prefix_nvram_set(prefix, "ifname", p, tmp, sizeof(tmp));

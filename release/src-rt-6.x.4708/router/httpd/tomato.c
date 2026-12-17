@@ -616,6 +616,7 @@ static const nvset_t nvset_list[] = {
 
 	/* Wireless */
 	{ "wl_radio",			V_01				},
+	{ "wl_bss_enabled",		V_01				},
 #if defined(TCONFIG_BCMARM) || defined(CONFIG_BCMWL6)
 	{ "wl_mode",			V_LENGTH(2, 4)			},	/* ap, sta, wet, wds, psta */
 #else

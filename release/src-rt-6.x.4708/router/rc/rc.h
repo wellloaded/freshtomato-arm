@@ -206,6 +206,7 @@ extern void start_pppoe(int, char *prefix);
 extern void stop_pppoe(char *prefix);
 extern void start_l2tp(char *prefix);
 extern void stop_l2tp(char *prefix);
+extern char *wireless_wan_ifname(const char *prefix);
 extern void store_wan_if_to_nvram(char *prefix);
 extern void start_wan_if(char *prefix);
 extern void start_wan(void);
@@ -682,7 +683,7 @@ extern void stop_arpbind(void);
 
 /* arpreq.c */
 #ifdef TCONFIG_BCMWL6
-extern int send_arpreq(void);
+extern int send_arpreq(unsigned int bridge);
 #endif /* TCONFIG_BCMWL6 */
 
 /* mmc.c */
