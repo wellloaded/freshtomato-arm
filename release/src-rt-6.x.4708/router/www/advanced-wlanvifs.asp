@@ -28,7 +28,7 @@ var lastjiffiestotal = 0, lastjiffiesidle = 0, lastjiffiesusage = 100;
 
 <script>
 
-//	<% nvram("wl_auth,wl_auth_mode,wl_ap_isolate,wl_bss_enabled,wl_channel,wl_closed,wl_corerev,wl_crypto,wl_hwaddr,wl_ifname,wl_key,wl_key1,wl_key2,wl_key3,wl_key4,wl_lazywds,wl_mode,wl_nband,wl_nbw_cap,wl_nctrlsb,wl_net_mode,wl_passphrase,wl_phytype,wl_radio,wl_radius_ipaddr,wl_radius_key,wl_radius_port,wl_security_mode,wl_ssid,wl_vifs,wl_wds,wl_wds_enable,wl_wep_bit,wl_wpa_gtk_rekey,wl_wpa_psk,wl_bss_maxassoc,wl_wme,lan_ifname,lan_ifnames,lan_proto,smart_connect_x,wan_proto,wan_sta,mwan_num,t_features,wl_macmode,wl_maclist");%>
+//	<% nvram("wl_auth,wl_auth_mode,wl_ap_isolate,wl_bss_enabled,wl_channel,wl_closed,wl_corerev,wl_crypto,wl_hwaddr,wl_ifname,wl_key,wl_key1,wl_key2,wl_key3,wl_key4,wl_lazywds,wl_mode,wl_nband,wl_nbw_cap,wl_nctrlsb,wl_net_mode,wl_passphrase,wl_phytype,wl_radio,wl_radius_ipaddr,wl_radius_key,wl_radius_port,wl_security_mode,wl_ssid,wl_vifs,wl_wds,wl_wds_enable,wl_wep_bit,wl_wpa_gtk_rekey,wl_wpa_psk,wl_bss_maxassoc,wl_wme,lan_ifname,lan_ifnames,lan_proto,smart_connect_x,wan_proto,wan_sta,wan_ifnameX,mwan_num,t_features,wl_macmode,wl_maclist");%>
 
 var cprefix = 'advanced_wlanvifs';
 var vifs_possible = [];
@@ -55,6 +55,9 @@ for (var i = 0; i <= MAX_BRIDGE_ID; ++i) {
 var bridgeNone = MAX_BRIDGE_ID + 1;
 bridgeOptions.push([bridgeNone, 'none']);
 bridgeNames.push('none');
+wirelessWanOptions(bridgeOptions);
+for (var i = bridgeNone + 1; i < bridgeOptions.length; ++i)
+	bridgeNames.push(bridgeOptions[i][1]);
 
 var tabs = [['overview','Overview']];
 
@@ -100,7 +103,7 @@ wlg.setup = function() {
 		{ type: 'select', options: [['disabled','Disabled'],['deny','Block'],['allow','Permit']] }
 	]);
 
-	this.headerSet(['Interface', 'Enabled', 'SSID', 'Mode', 'Bridge', 'WFilter']);
+	this.headerSet(['Interface', 'Enabled', 'SSID', 'Mode', 'LAN / WAN', 'WFilter']);
 
 	wlg.populate();
 
@@ -350,6 +353,10 @@ wlg.verifyFields = function(row, quiet) {
 		var p = 'lan'+(i ? i : '')+'_ifname';
 		f[4].options[i].disabled = ((nvram[p] || '').length < 1);
 	}
+
+	for (var wan = 0; wan < MAXWAN_NUM; ++wan)
+		f[4].options[bridgeNone + 1 + wan].disabled = f[3].value != 'sta' || !f[1].checked ||
+			f[0].value.indexOf('.') >= 0 || !wirelessWanAvailable(wan);
 
 	if (f[0].value.indexOf('.') < 0) {
 /* REMOVE-BEGIN
@@ -1026,41 +1033,30 @@ REMOVE-END */
 		}
 	}
 
-	var assignedSta = [];
-	var activeWans = 0;
-	for (var wan = 1; wan <= nvram.mwan_num; ++wan) {
-		var suffix = wan == 1 ? '' : wan.toString();
-		var sta = nvram['wan'+suffix+'_sta'];
-		if (nvram['wan'+suffix+'_proto'] == 'disabled') break;
-		++activeWans;
-		if (!sta) continue;
-		var field = E('_f_'+sta+'_mode');
-		if (field) {
-			var msg = '';
-			if (assignedSta.indexOf(sta) >= 0)
-				msg = 'This radio is assigned to more than one WAN. In Basic / Network, select a different uplink for each WAN.';
-			else if (field.value != 'sta' || !E('_f_'+sta+'_radio').checked || E('_'+sta+'_net_mode').value == 'disabled')
-				msg = 'This radio is assigned to a WAN. Enable it in Wireless Client mode or change the WAN uplink in Basic / Network.';
-			if (msg) {
-				ferror.set(field, msg, quiet || !ok);
-				ok = 0;
-			}
-		}
-		assignedSta.push(sta);
+	wirelessWans = [];
+	for (var n = 0; n < vifs_defined.length; ++n) {
+		var vif = vifs_defined[n];
+		var radio = 'wl'+vif[0];
+		var field = E('_f_'+radio+'_mode');
+		var netMode = E('_'+radio+'_net_mode');
+		var enabled = E('_f_'+radio+'_radio').checked && (!netMode || netMode.value != 'disabled');
+		if (!wirelessWanAssign(wirelessWans, vif[11], radio, field.value == 'sta', enabled, field, quiet))
+			ok = 0;
 	}
-	for (var n = 0; n < clients.length; ++n) {
-		if (clients[n].mode == 'sta' && assignedSta.indexOf(clients[n].field.id.replace('_f_', '').replace('_mode', '')) < 0) {
-			var message = activeWans == nvram.mwan_num && assignedSta.length == activeWans
-				? 'All WAN slots are assigned to wireless radios. Increase the number of logical WANs or reassign a slot in Basic / Network.'
-				: 'Assign this radio to a WAN in Basic / Network. Enable a WAN there if needed.';
-			ferror.set(clients[n].field, message, (quiet && focused != clients[n].field) || !ok);
+	for (var wan = 0; wan < MAXWAN_NUM; ++wan) {
+		var key = wirelessWanKey(wan);
+		var sta = nvram[key+'_sta'];
+		if (wirelessWanAvailable(wan) && sta && !wirelessWans[wan] && !nvram[key+'_ifnameX']) {
+			ferror.set('_f_'+sta+'_mode', 'WAN'+wan+' needs a wireless client or an Ethernet VLAN.', quiet);
 			ok = 0;
 		}
 	}
-	if (!verifyWirelessClients(clients, activeWans > 0, quiet || !ok, nvram.smart_connect_x == '1'))
+	if (!verifyWirelessClients(clients, nvram.wan_proto != 'disabled', quiet || !ok, nvram.smart_connect_x == '1'))
 		ok = 0;
 	return ok;
 }
+
+var wirelessWans;
 
 function save() {
 	if (E('save-button').value != 'Save') {
@@ -1077,7 +1073,7 @@ function save() {
 		return;
 
 	var a, b, c;
-	var bridgeChanged = false;
+	var bridgeChanged = wirelessWanSave(E('t_fom'), wirelessWans);
 	var w, uidx, wmode, sm2, wradio;
 
 	var i, u, vidx, vif;
@@ -1132,7 +1128,7 @@ REMOVE-END */
 			}
 		}
 
-		if (E('_f_wl'+u+'_mode').value != 'sta' && vifs_defined[vif][11]*1 != bridgeNone) {
+		if (E('_f_wl'+u+'_mode').value != 'sta' && vifs_defined[vif][11]*1 < bridgeNone) {
 			var x = (vifs_defined[vif][11] == '0') ? '' : vifs_defined[vif][11].toString();
 			fom['lan'+x+'_ifnames'].value += ' '+vifs_defined[vif][1];
 			fom['lan'+x+'_ifnames'].value = fom['lan'+x+'_ifnames'].value.trim();
@@ -1344,7 +1340,7 @@ function earlyInit() {
 		if (u) {
 			var wmode = (((nvram['wl'+u+'_mode']) == 'ap') && ((nvram['wl'+u+'_wds_enable']) == '1')) ? 'apwds': (nvram['wl'+u+'_mode']);
 
-			var bridged = wirelessSavedBridge(wl_ifaces[uidx]);
+			var bridged = wmode == 'sta' ? wirelessWanTarget('wl'+u) : wirelessSavedBridge(wl_ifaces[uidx]);
 
 			var wlvifs = wl_ifaces[uidx][7].toString();
 			vifs_defined.push([
@@ -1437,6 +1433,8 @@ function init() {
 <input type="hidden" name="_service" value="wlgui-restart">
 <input type="hidden" name="_force_commit" value="1">
 <script>
+for (var wan = 0; wan < MAXWAN_NUM; ++wan)
+	W('<input type="hidden" name="'+wirelessWanKey(wan)+'_sta">');
 for (var i = 0; i <= MAX_BRIDGE_ID; ++i) {
 	var p = 'lan'+(i ? i : '')+'_ifnames';
 	W('<input type="hidden" name="'+p+'" value="">');
@@ -1488,7 +1486,7 @@ for (var i = 0; i <= MAX_BRIDGE_ID; ++i) {
 				<li><b>Enabled</b> - If this VIF should be active and brought online.</li>
 				<li><b>SSID</b> - Wireless Service Set Identifier.</li>
 				<li><b>Mode</b> - Interface mode: Access Point, WDS, Wireless Client, etc...</li>
-				<li><b>Bridge</b> - Which LAN bridge this VIF should be assigned.</li>
+				<li><b>LAN / WAN</b> - Select a LAN bridge, or a WAN for an enabled physical Wireless Client.</li>
 				<li><b>WFilter</b> - <a href="basic-wfilter.asp" class="new_window">Wireless Filter</a>:
 					<ul>
 						<li><i>Disabled</i> - Disable filter on that interface.</li>

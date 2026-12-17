@@ -86,6 +86,7 @@ var wlanBridgeOptions = [];
 for (var i = 0; i <= MAX_BRIDGE_ID; ++i)
 	wlanBridgeOptions.push([i, 'LAN'+i+' (br'+i+')']);
 wlanBridgeOptions.push([WLAN_BRIDGE_NONE, 'none']);
+wirelessWanOptions(wlanBridgeOptions);
 
 /* caption/rendering is handled by ethernet-icon.js (renderEthIcon)
  * keep the VLAN page markup minimal and call into renderEthIcon() from show()
@@ -513,9 +514,6 @@ REMOVE-END */
 			}
 		}
 
-		for (var uidx = 0; uidx < wl_ifaces.length; ++uidx)
-			E('_f_bridge_wlan'+uidx+'_to').value = wirelessSavedBridge(wl_ifaces[uidx]);
-
 /* WAN ports */
 		for (var i = 0; i < MAXWAN_NUM; ++i) {
 			var p = wanPrefix(i);
@@ -859,7 +857,11 @@ function trailingSpace(s) {
 	return ((s.length > 0) && (s.charAt(s.length - 1) != ' ')) ? ' ' : '';
 }
 
+var wirelessWans;
+
 function verifyFields(focused, quiet) {
+	wirelessWans = [];
+	var ok = true;
 /* MIPSR2P-NO-BEGIN */
 	/* sync active editor before validation */
 	if (typeof vlg != 'undefined' && vlg.isEditing()) {
@@ -899,6 +901,13 @@ function verifyFields(focused, quiet) {
 	for (var uidx = 0; uidx < wl_ifaces.length; ++uidx) {
 		var wlan = E('_f_bridge_wlan'+uidx+'_to');
 		ferror.clear(wlan);
+		var u = wl_fface(uidx);
+		var client = wl_sunit(uidx) < 0 && wl_ifaces[uidx][8] == 'sta';
+		var enabled = nvram['wl'+u+'_radio'] == '1' && nvram['wl'+u+'_net_mode'] != 'disabled';
+		for (var wan = 0; wan < MAXWAN_NUM; ++wan)
+			wlan.options[MAX_BRIDGE_ID + 2 + wan].disabled = !client || !enabled || !wirelessWanAvailable(wan);
+		if (!wirelessWanAssign(wirelessWans, wlan.value, 'wl'+u, client, enabled, wlan, quiet))
+			ok = false;
 		for (var i = 0; i <= MAX_BRIDGE_ID; ++i) {
 			var p = lanPrefix(i);
 			wlan.options[i].disabled = ((nvram[p+'_ifname'] || '').length < 1);
@@ -932,7 +941,7 @@ function verifyFields(focused, quiet) {
 		clients.push({mode: mode, physical: wl_sunit(uidx) < 0, bridge: nvram[prefix+'_ifname'] || '',
 		              secondary: Number(wlan.value) != 0, dhcp: nvram[prefix+'_proto'] == 'dhcp', hasVifs: hasVifs, field: wlan});
 	}
-	return verifyWirelessClients(clients, nvram.wan_proto != 'disabled', quiet, nvram.smart_connect_x == '1');
+	return verifyWirelessClients(clients, nvram.wan_proto != 'disabled', quiet, nvram.smart_connect_x == '1') && ok;
 }
 
 function save() {
@@ -1020,7 +1029,7 @@ REMOVE-END */
 	var disabledWan = false;
 	for (i = 0; i < MAXWAN_NUM; ++i) {
 		j = wanPrefix(i);
-		var wirelessWan = i < nvram.mwan_num && nvram[j+'_proto'] != 'disabled' && nvram[j+'_sta'];
+		var wirelessWan = wirelessWans[i];
 		var assigned = fom[j+'_ifnameX'].value || wirelessWan || /^(lte|ppp3g)$/.test(nvram[j+'_proto']);
 		if (i < nvram.mwan_num) {
 			if (!assigned || nvram[j+'_proto'] == 'disabled')
@@ -1041,6 +1050,7 @@ REMOVE-END */
 			fom[j+'_proto'].value = 'disabled';
 		}
 	}
+	wirelessWanSave(fom, wirelessWans);
 	fom.mwan_num.value = nvram.mwan_num;
 
 	for (i = 0; i < wl_ifaces.length; ++i) {
@@ -1049,7 +1059,14 @@ REMOVE-END */
 /* REMOVE-BEGIN
 		alert(bridge);
 REMOVE-END */
-		if ((bridge >= 0) && (bridge <= MAX_BRIDGE_ID))
+		if (wl_ifaces[i][8] == 'sta') {
+			/* Preserve the radio's LAN membership for its virtual APs. */
+			for (var lan = 0; lan <= MAX_BRIDGE_ID; ++lan) {
+				if (wirelessBridgeHasInterface(nvram[lanPrefix(lan)+'_ifnames'], wl_ifaces[i]))
+					fom[lanPrefix(lan)+'_ifnames'].value += ' '+wl_ifaces[i][0];
+			}
+		}
+		else if (bridge >= 0 && bridge <= MAX_BRIDGE_ID)
 			fom[lanPrefix(bridge)+'_ifnames'].value += ' '+wl_ifaces[i][0];
 	}
 /* REMOVE-BEGIN
@@ -1072,7 +1089,7 @@ REMOVE-END */
 	e = E('footer-msg');
 
 	if (vlg.countWan(0) > 1 || (vlg.countWan(0) == 0 && nvram.wan_proto != 'disabled' &&
-	    !nvram.wan_sta && !/^(lte|ppp3g)$/.test(nvram.wan_proto))) {
+	    !wirelessWans[0] && !/^(lte|ppp3g)$/.test(nvram.wan_proto))) {
 		e.innerHTML = 'Cannot proceed: one VID must be assigned to WAN.';
 		e.style.display = 'inline-block';
 		setTimeout(
@@ -1175,6 +1192,7 @@ for (var i = 0; i <= MAX_VLAN_ID; ++i) {
 for (var i = 0; i < MAXWAN_NUM; ++i) {
 	var p = wanPrefix(i);
 	W('<input type="hidden" name="'+p+'_ifnameX">');
+	W('<input type="hidden" name="'+p+'_sta">');
 	W('<input type="hidden" name="'+p+'_iface" value="" disabled="disabled">');
 	W('<input type="hidden" name="'+p+'_ifname" value="" disabled="disabled">');
 	W('<input type="hidden" name="'+p+'_hwaddr" value="" disabled="disabled">');
@@ -1234,7 +1252,7 @@ for (var i = 0; i <= MAX_BRIDGE_ID; ++i)
 						ssid = '<s title="Disabled!" style="cursor:help">'+ssid+'<\/s>';
 
 					f.push( { title: wl_display_ifname(uidx), name: 'f_bridge_wlan'+uidx+'_to', type: 'select',
-								options: wlanBridgeOptions, suffix: '&nbsp;&nbsp;⇔&nbsp; SSID: '+ssid, value: WLAN_BRIDGE_NONE, prefix: '⇔ &nbsp;&nbsp;&nbsp;' } );
+								options: wlanBridgeOptions, suffix: '&nbsp;&nbsp;⇔&nbsp; SSID: '+ssid, value: wl_ifaces[uidx][8] == 'sta' ? wirelessWanTarget('wl'+u) : wirelessSavedBridge(wl_ifaces[uidx]), prefix: '⇔ &nbsp;&nbsp;&nbsp;' } );
 				}
 			}
 			createFieldTable('', f);
@@ -1280,7 +1298,7 @@ for (var i = 0; i <= MAX_BRIDGE_ID; ++i)
 <!-- RTNPLUS-NO-END -->
 		Wireless bridging:
 		<ul>
-			<li><b>Wireless interface to LAN bridge</b> - Maps each wireless interface (physical/virtual) to its LAN bridge</li>
+			<li><b>Wireless assignment</b> - Select a LAN bridge, or a WAN for an enabled physical Wireless Client</li>
 		</ul>
 		<br>
 		Tips:

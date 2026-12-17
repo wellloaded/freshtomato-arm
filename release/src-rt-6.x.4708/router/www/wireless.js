@@ -384,6 +384,58 @@ function wirelessSavedBridge(iface) {
 	return bridge;
 }
 
+function wirelessWanKey(wan) {
+	return 'wan'+(wan ? wan + 1 : '');
+}
+
+function wirelessWanAvailable(wan) {
+	var proto = nvram[wirelessWanKey(wan)+'_proto'];
+	return wan < nvram.mwan_num && /^(dhcp|static|pppoe|pptp|l2tp)$/.test(proto);
+}
+
+function wirelessWanTarget(radio) {
+	for (var wan = 0; wan < MAXWAN_NUM; ++wan) {
+		if (wirelessWanAvailable(wan) && nvram[wirelessWanKey(wan)+'_sta'] == radio)
+			return MAX_BRIDGE_ID + 2 + wan;
+	}
+	return MAX_BRIDGE_ID + 1;
+}
+
+function wirelessWanOptions(options) {
+	for (var wan = 0; wan < MAXWAN_NUM; ++wan)
+		options.push([MAX_BRIDGE_ID + 2 + wan, 'WAN'+wan]);
+}
+
+function wirelessWanAssign(assignments, target, radio, client, enabled, field, quiet) {
+	var wan = Number(target) - MAX_BRIDGE_ID - 2;
+	var message;
+	if (wan >= 0) {
+		if (!client || !enabled || !/^wl\d+$/.test(radio))
+			message = 'WAN assignment requires an enabled physical radio in Wireless Client mode.';
+		else if (!wirelessWanAvailable(wan))
+			message = 'Enable WAN'+wan+' with a compatible connection type in Basic / Network.';
+		else if (assignments[wan])
+			message = 'WAN'+wan+' already has a wireless client.';
+		else
+			assignments[wan] = radio;
+	}
+	else if (client && enabled)
+		message = 'Select a WAN for this wireless client.';
+	if (message)
+		ferror.set(field, message, quiet);
+	return !message;
+}
+
+function wirelessWanSave(form, assignments) {
+	var changed = false;
+	for (var wan = 0; wan < MAXWAN_NUM; ++wan) {
+		var key = wirelessWanKey(wan)+'_sta';
+		form[key].value = assignments[wan] || '';
+		changed = changed || form[key].value != (nvram[key] || '');
+	}
+	return changed;
+}
+
 // Independent bridge uplinks require separate LAN bridges.
 function verifyWirelessClients(clients, routed, quiet, steering) {
 	var bridges = [];
