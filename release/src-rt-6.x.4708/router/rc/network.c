@@ -232,31 +232,24 @@ static void bridges_block_all_ipv6(void)
 
 static int block_wet_bridge_ipv6(int idx, int unit, int subunit, void *param)
 {
-	char ifname[32], nvif[32], key[32], lan[32];
-	unsigned int bridge;
+	char key[32];
+	char *lan;
+	int bridge;
 
 	if (!is_wet(idx, unit, subunit, param) ||
 	    !nvram_match(wl_nvname("radio", unit, 0), "1") ||
 	    nvram_match(wl_nvname("net_mode", unit, 0), "disabled"))
 		return 0;
-	strlcpy(ifname, nvram_safe_get(wl_nvname("ifname", unit, subunit)), sizeof(ifname));
-	if (subunit > 0)
-		snprintf(nvif, sizeof(nvif), "wl%d.%d", unit, subunit);
-	else
-		snprintf(nvif, sizeof(nvif), "wl%d", unit);
-	for (bridge = 0; bridge < BRIDGE_COUNT; ++bridge) {
-		const char *members = bridge_nvram_get(bridge, "ifnames", key, sizeof(key));
-		if (!find_in_list(members, ifname) && !find_in_list(members, nvif)) continue;
-		strlcpy(lan, bridge_nvram_get(bridge, "ifname", key, sizeof(key)), sizeof(lan));
-		if (!*lan) return 1;
-		if (eval("ebtables", "-I", "INPUT", "--logical-in", lan, "-p", "IPv6", "-j", "DROP") ||
-		    eval("ebtables", "-I", "FORWARD", "--logical-in", lan, "-p", "IPv6", "-j", "DROP") ||
-		    eval("ebtables", "-I", "FORWARD", "--logical-out", lan, "-p", "IPv6", "-j", "DROP") ||
-		    eval("ebtables", "-I", "OUTPUT", "--logical-out", lan, "-p", "IPv6", "-j", "DROP"))
-			return 1;
-		return 0;
-	}
-	return 1;
+
+	bridge = wireless_bridge(unit, subunit, nvram_safe_get(wl_nvname("ifname", unit, subunit)));
+	if (bridge < 0)
+		return 1;
+	lan = bridge_nvram_get(bridge, "ifname", key, sizeof(key));
+	return !*lan ||
+	       eval("ebtables", "-I", "INPUT", "--logical-in", lan, "-p", "IPv6", "-j", "DROP") ||
+	       eval("ebtables", "-I", "FORWARD", "--logical-in", lan, "-p", "IPv6", "-j", "DROP") ||
+	       eval("ebtables", "-I", "FORWARD", "--logical-out", lan, "-p", "IPv6", "-j", "DROP") ||
+	       eval("ebtables", "-I", "OUTPUT", "--logical-out", lan, "-p", "IPv6", "-j", "DROP");
 }
 #endif /* defined(TCONFIG_EBTABLES) && (defined(TCONFIG_BCMARM) || !defined(TCONFIG_BCMWL6)) */
 
@@ -1119,6 +1112,43 @@ static int is_wireless_wan_ifname(const char *ifname)
 	return 0;
 }
 
+/* Refresh the relay IP on wireless restart. Set the bridge MAC only at LAN startup. */
+static void set_wet_host(char *ifname, int subunit, char *mac)
+{
+	if (!nvram_get_int("dhcp_relay"))
+		return;
+
+#if (!defined(TCONFIG_BCM7) && defined(TCONFIG_BCMSMP)) || defined(TCONFIG_BCM714)
+	wet_host_t wh;
+
+	if (subunit <= 0)
+		return;
+	memset(&wh, 0, sizeof(wh));
+	wh.bssidx = subunit;
+	if (mac) {
+		memcpy(&wh.buf, mac, ETHER_ADDR_LEN);
+		wl_iovar_set(ifname, "wet_host_mac", &wh, ETHER_ADDR_LEN);
+		memset(&wh, 0, sizeof(wh));
+		wh.bssidx = subunit;
+	}
+	wl_iovar_set(ifname, "wet_host_ipv4", &wh, sizeof(wh));
+#else
+#ifdef TCONFIG_DHDAP
+	if (!dhd_probe(ifname)) {
+		if (mac) {
+			char buf[sizeof("wet_host_mac") + 1 + ETHER_ADDR_LEN];
+			dhd_iovar_setbuf(ifname, "wet_host_mac", mac, ETHER_ADDR_LEN, buf, sizeof(buf));
+		}
+		dhd_iovar_setint(ifname, "wet_host_ipv4", 0);
+		return;
+	}
+#endif
+	if (mac)
+		wl_iovar_set(ifname, "wet_host_mac", mac, ETHER_ADDR_LEN);
+	wl_iovar_setint(ifname, "wet_host_ipv4", 0);
+#endif
+}
+
 void start_lan_wl(void)
 {
 	char *lan_ifname;
@@ -1126,11 +1156,6 @@ void start_lan_wl(void)
 	int unit, subunit;
 	char tmp[32];
 	char br;
-#ifndef TCONFIG_BCM714
-#ifdef TCONFIG_DHDAP
-	int is_dhd;
-#endif
-#endif
 
 	foreach_wif(0, NULL, set_wlmac);
 
@@ -1179,29 +1204,8 @@ void start_lan_wl(void)
 					if (wlconf(ifname, unit, subunit) == 0) {
 						const char *mode = nvram_safe_get(wl_nvname("mode", unit, subunit));
 
-						if (strcmp(mode, "wet") == 0) {
-							/* Enable host DHCP relay */
-							if (nvram_get_int("dhcp_relay")) { /* only set "wet_host_ipv4" (again), "wet_host_mac" already set at start_lan() */
-#if (!defined(TCONFIG_BCM7) && defined(TCONFIG_BCMSMP)) || defined(TCONFIG_BCM714) /* only for ARM dual-core SDK6 starting with ~ AiMesh 2.0 support / ~ October 2020 and SDK714 (with newer driver ~ 2020 and up!) */
-								if (subunit > 0) { /* only for enabled subunits */
-									wet_host_t wh;
-
-									memset(&wh, 0, sizeof(wet_host_t));
-									wh.bssidx = subunit;
-
-									wl_iovar_set(ifname, "wet_host_ipv4", &wh, sizeof(wet_host_t));
-								}
-#else /* (!defined(TCONFIG_BCM7) && defined(TCONFIG_BCMSMP)) || defined(TCONFIG_BCM714) */
-#ifdef TCONFIG_DHDAP
-								is_dhd = !dhd_probe(ifname);
-								if (is_dhd)
-									dhd_iovar_setint(ifname, "wet_host_ipv4", 0);
-								else
-#endif /* TCONFIG_DHDAP */
-									wl_iovar_setint(ifname, "wet_host_ipv4", 0);
-#endif /* (!defined(TCONFIG_BCM7) && defined(TCONFIG_BCMSMP)) || defined(TCONFIG_BCM714) */
-							}
-						}
+						if (strcmp(mode, "wet") == 0)
+							set_wet_host(ifname, subunit, NULL);
 
 						if ((strcmp(mode, "ap") != 0) && (strcmp(mode, "wet") != 0)
 #ifdef TCONFIG_BCMWL6
@@ -1531,11 +1535,6 @@ void start_lan(void)
 	char nv[64];
 	unsigned char uplinks[BRIDGE_COUNT];
 
-#ifndef TCONFIG_BCM714
-#ifdef TCONFIG_DHDAP
-	int is_dhd;
-#endif
-#endif
 
 #if !defined(TCONFIG_DHDAP) && !defined(TCONFIG_USBAP) /* load driver at init.c for USBAP/sdk7 */
 	load_wl(); /* lets go! */
@@ -1660,45 +1659,8 @@ void start_lan(void)
 					if (wlconf(ifname, unit, subunit) == 0) {
 						const char *mode = nvram_safe_get(wl_nvname("mode", unit, subunit));
 
-						if (strcmp(mode, "wet") == 0) {
-							/* Enable host DHCP relay */
-							if (nvram_get_int("dhcp_relay")) { /* set mac and ip */
-#if (!defined(TCONFIG_BCM7) && defined(TCONFIG_BCMSMP)) || defined(TCONFIG_BCM714) /* only for ARM dual-core SDK6 starting with ~ AiMesh 2.0 support / ~ October 2020 and SDK714 (with newer driver ~ 2020 and up!) */
-								if (subunit > 0) { /* only for enabled subunits */
-									wet_host_t wh;
-
-									memset(&wh, 0, sizeof(wet_host_t));
-									wh.bssidx = subunit;
-									memcpy(&wh.buf, ifr.ifr_hwaddr.sa_data, ETHER_ADDR_LEN); /* struct for ip or mac */
-
-									wl_iovar_set(ifname, "wet_host_mac", &wh, ETHER_ADDR_LEN); /* set mac */
-
-									memset(&wh, 0, sizeof(wet_host_t));
-									wh.bssidx = subunit;
-
-									wl_iovar_set(ifname, "wet_host_ipv4", &wh, sizeof(wet_host_t)); /* set ip */
-								}
-#else /* (!defined(TCONFIG_BCM7) && defined(TCONFIG_BCMSMP)) || defined(TCONFIG_BCM714) */
-#ifdef TCONFIG_DHDAP
-								is_dhd = !dhd_probe(ifname);
-								if (is_dhd) {
-									char macbuf[sizeof("wet_host_mac") + 1 + ETHER_ADDR_LEN];
-									dhd_iovar_setbuf(ifname, "wet_host_mac", ifr.ifr_hwaddr.sa_data, ETHER_ADDR_LEN , macbuf, sizeof(macbuf)); /* set mac */
-								}
-								else
-#endif /* TCONFIG_DHDAP */
-									wl_iovar_set(ifname, "wet_host_mac", ifr.ifr_hwaddr.sa_data, ETHER_ADDR_LEN); /* set mac */
-#ifdef TCONFIG_DHDAP
-								is_dhd = !dhd_probe(ifname);
-								if (is_dhd) {
-									dhd_iovar_setint(ifname, "wet_host_ipv4", 0); /* set ip */
-								}
-								else
-#endif /* TCONFIG_DHDAP */
-									wl_iovar_setint(ifname, "wet_host_ipv4", 0); /* set ip */
-#endif /* (!defined(TCONFIG_BCM7) && defined(TCONFIG_BCMSMP)) || defined(TCONFIG_BCM714) */
-							}
-						}
+						if (strcmp(mode, "wet") == 0)
+							set_wet_host(ifname, subunit, ifr.ifr_hwaddr.sa_data);
 
 						if ((strcmp(mode, "ap") != 0) && (strcmp(mode, "wet") != 0)
 #ifdef TCONFIG_BCMWL6
