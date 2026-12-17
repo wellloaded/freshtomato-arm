@@ -21,7 +21,7 @@
 <script src="wireless.js?r=@GIT_HASH@"></script>
 <script>
 
-//	<% nvram("dhcp_lease,dhcpd_startip,dhcpd_endip,lan_dhcp,lan_gateway,lan_ipaddr,lan_netmask,lan_proto,lan_state,lan_desc,lan_invert,lan_ifnames,wl_security_mode,wl_wds_enable,wl_channel,wl_closed,wl_crypto,wl_key,wl_key1,wl_key2,wl_key3,wl_key4,wl_clap_hwaddr,wl_lazywds,wl_mode,wl_net_mode,wl_passphrase,wl_radio,wl_bss_enabled,wl_radius_ipaddr,wl_radius_port,wl_ssid,wl_wds,wl_wep_bit,wl_wpa_gtk_rekey,wl_wpa_psk,wl_radius_key,wl_auth,wl_hwaddr,t_features,wl_nbw_cap,wl_nctrlsb,wl_nband,wl_phytype,lan_ifname,lan_stp,cstats_enable,wan_proto,wan_weight,wan_modem_type,wan_modem_pin,wan_modem_dev,wan_modem_init,wan_modem_apn,wan_modem_speed,wan_modem_band,wan_modem_roam,wan_ppp_username,wan_ppp_passwd,wan_ppp_service,wan_l2tp_server_ip,wan_pptp_dhcp,wan_ipaddr,wan_netmask,wan_gateway,wan_pptp_server_ip,wan_ppp_custom,wan_ppp_demand,wan_ppp_idletime,wan_ppp_demand_dnsip,wan_ppp_redialperiod,wan_pppoe_lei,wan_pppoe_lef,wan_mtu_enable,wan_mtu,wan_ppp_mlppp,wan_modem_ipaddr,wan_sta,wan_dns,wan_dns_auto,wan_ifnameX,wlc_ifname,wan_ckmtd,wan_ck_pause,mwan_num,mwan_cktime,mwan_ckdst,mwan_tune_gc,wan_hilink_ip,wan_status_script,dnscrypt_proxy,dnscrypt_priority,stubby_proxy,stubby_priority,dhcp_moveip,smart_connect_x"); %>
+//	<% nvram("dhcp_lease,dhcpd_startip,dhcpd_endip,lan_dhcp,lan_gateway,lan_ipaddr,lan_netmask,lan_proto,lan_state,lan_desc,lan_invert,lan_ifnames,wl_security_mode,wl_wds_enable,wl_channel,wl_closed,wl_crypto,wl_key,wl_key1,wl_key2,wl_key3,wl_key4,wl_clap_hwaddr,wl_lazywds,wl_mode,wl_net_mode,wl_passphrase,wl_radio,wl_bss_enabled,wl_radius_ipaddr,wl_radius_port,wl_ssid,wl_wds,wl_wep_bit,wl_wpa_gtk_rekey,wl_wpa_psk,wl_radius_key,wl_auth,wl_hwaddr,t_features,wl_nbw_cap,wl_nctrlsb,wl_nband,wl_phytype,lan_ifname,lan_stp,cstats_enable,wan_proto,wan_weight,wan_modem_type,wan_modem_pin,wan_modem_dev,wan_modem_init,wan_modem_apn,wan_modem_speed,wan_modem_band,wan_modem_roam,wan_ppp_username,wan_ppp_passwd,wan_ppp_service,wan_l2tp_server_ip,wan_pptp_dhcp,wan_ipaddr,wan_netmask,wan_gateway,wan_pptp_server_ip,wan_ppp_custom,wan_ppp_demand,wan_ppp_idletime,wan_ppp_demand_dnsip,wan_ppp_redialperiod,wan_pppoe_lei,wan_pppoe_lef,wan_mtu_enable,wan_mtu,wan_ppp_mlppp,wan_modem_ipaddr,wan_sta,wan_dns,wan_dns_auto,wan_ifnameX,wan_ckmtd,wan_ck_pause,mwan_num,mwan_cktime,mwan_ckdst,mwan_tune_gc,wan_hilink_ip,wan_status_script,dnscrypt_proxy,dnscrypt_priority,stubby_proxy,stubby_priority,dhcp_moveip,smart_connect_x"); %>
 
 var sta_list = [];
 function refresh_sta_list() {
@@ -1044,6 +1044,7 @@ function verifyFields(focused, quiet) {
 
 		/* sta_wl: wl0, wl1, wl2 */
 		if (vis['_wan'+u+'_sta'] && sta_wl && E('_f_'+sta_wl+'_radio') && E('_f_'+sta_wl+'_radio').checked) {
+			vis['_wan'+u+'_modem_ipaddr'] = 0;
 			wmode = E('_f_'+sta_wl+'_mode');
 			wmode.value = 'sta';
 			wmode.options[0].disabled = 1;
@@ -1123,7 +1124,6 @@ function verifyFields(focused, quiet) {
 				wl_vis[uidx]._f_wl_bcast = 0;
 				/* wl_vis[uidx]._wl_channel = 0; */
 				/* wl_vis[uidx]._wl_nbw_cap = 0; */
-				vis['_wan_modem_ipaddr'] = 0;
 /* RTNPLUS-BEGIN */
 				if (!E('_f_wl'+u+'_radio').checked) /* WL is disabled */
 					wl_vis[uidx]._f_wl_clap_hwaddr = 2;
@@ -1521,26 +1521,26 @@ REMOVE-END */
 		if (wl_sunit(uidx) >= 0) continue;
 		u = wl_unit(uidx);
 		b = E('_f_wl'+u+'_mode');
-		if (!E('_f_wl'+u+'_radio').checked || !/^(sta|wet|psta)$/.test(b.value)) continue;
+		if (!E('_f_wl'+u+'_radio').checked || E('_wl'+u+'_net_mode').value == 'disabled' || !/^(sta|wet|psta)$/.test(b.value)) continue;
 		var members = lg.getAllData().filter(function(row) {
-			var ifnames = (nvram['lan'+(row[0] == 0 ? '' : row[0])+'_ifnames'] || '').split(/\s+/);
-			return ifnames.indexOf(wl_ifaces[uidx][0]) >= 0 || ifnames.indexOf('wl'+u) >= 0;
+			return wirelessBridgeHasInterface(nvram['lan'+(row[0] == 0 ? '' : row[0])+'_ifnames'], wl_ifaces[uidx]);
 		});
 		var hasVifs = wl_ifaces.some(function(iface) {
 			return iface[2] == u && iface[3] > 0 && nvram['wl'+iface[1]+'_bss_enabled'] == '1';
 		});
 		clients.push({mode: b.value, physical: true, bridge: members.length == 1 ? 'br'+members[0][0] : '',
-		              l2: members.length == 1 && members[0][0] != 0 && members[0][2] == '0.0.0.0', hasVifs: hasVifs, field: b});
+		              secondary: members.length == 1 && members[0][0] != 0, dhcp: members.length == 1 && members[0][4] == 1, hasVifs: hasVifs, field: b});
 	}
-	if (!verifyWirelessClients(clients, E('_wan_proto').value != 'disabled', quiet || !ok))
+	if (!verifyWirelessClients(clients, E('_wan_proto').value != 'disabled', quiet || !ok,
+	    E('_f_smart_connect_x') && E('_f_smart_connect_x').checked))
 		ok = 0;
 	var usedSta = [];
 	for (uidx = 1; uidx <= curr_mwan_num; ++uidx) {
 		u = (uidx > 1) ? uidx : '';
 		a = E('_wan'+u+'_sta');
 		if (E('_wan'+u+'_proto').value == 'disabled') continue;
-		if (a.value && (!E('_f_'+a.value+'_mode') || E('_f_'+a.value+'_mode').value != 'sta')) {
-			ferror.set(a, 'Enable the selected wireless radio or choose another WAN interface.', quiet || !ok);
+		if (a.value && (!E('_f_'+a.value+'_mode') || E('_f_'+a.value+'_mode').value != 'sta' || E('_'+a.value+'_net_mode').value == 'disabled')) {
+			ferror.set(a, 'Enable the selected wireless radio and network mode or choose another WAN interface.', quiet || !ok);
 			ok = 0;
 		}
 		else if (a.value && usedSta.indexOf(a.value) >= 0) {
@@ -2155,7 +2155,7 @@ function init() {
 <div class="section-title" id="section-lan">LAN</div>
 <div class="section">
 <div class="tomato-grid" id="lan-grid"></div>
-<div><small><b>Note:</b> Set a secondary bridge IP address to 0.0.0.0 to use it as L2 only. Netmask and DHCP settings are cleared automatically.</small></div>
+<div><small><b>Note:</b> Set a secondary bridge IP address to 0.0.0.0 to use it as L2 only. Netmask and DHCP settings are cleared automatically. Wireless bridge LANs use upstream DHCP/RA; a LAN IP address enables router access on that network.</small></div>
 <script>
 	lg.setup();
 

@@ -28,7 +28,7 @@ var lastjiffiestotal = 0, lastjiffiesidle = 0, lastjiffiesusage = 100;
 
 <script>
 
-//	<% nvram("wl_auth,wl_auth_mode,wl_ap_isolate,wl_bss_enabled,wl_channel,wl_closed,wl_corerev,wl_crypto,wl_hwaddr,wl_ifname,wl_key,wl_key1,wl_key2,wl_key3,wl_key4,wl_lazywds,wl_mode,wl_nband,wl_nbw_cap,wl_nctrlsb,wl_net_mode,wl_passphrase,wl_phytype,wl_radio,wl_radius_ipaddr,wl_radius_key,wl_radius_port,wl_security_mode,wl_ssid,wl_vifs,wl_wds,wl_wds_enable,wl_wep_bit,wl_wpa_gtk_rekey,wl_wpa_psk,wl_bss_maxassoc,wl_wme,lan_ifname,lan_ifnames,lan_ipaddr,wan_proto,wan_sta,mwan_num,wlc_ifname,t_features,wl_macmode,wl_maclist");%>
+//	<% nvram("wl_auth,wl_auth_mode,wl_ap_isolate,wl_bss_enabled,wl_channel,wl_closed,wl_corerev,wl_crypto,wl_hwaddr,wl_ifname,wl_key,wl_key1,wl_key2,wl_key3,wl_key4,wl_lazywds,wl_mode,wl_nband,wl_nbw_cap,wl_nctrlsb,wl_net_mode,wl_passphrase,wl_phytype,wl_radio,wl_radius_ipaddr,wl_radius_key,wl_radius_port,wl_security_mode,wl_ssid,wl_vifs,wl_wds,wl_wds_enable,wl_wep_bit,wl_wpa_gtk_rekey,wl_wpa_psk,wl_bss_maxassoc,wl_wme,lan_ifname,lan_ifnames,lan_proto,smart_connect_x,wan_proto,wan_sta,mwan_num,t_features,wl_macmode,wl_maclist");%>
 
 var cprefix = 'advanced_wlanvifs';
 var vifs_possible = [];
@@ -694,12 +694,6 @@ REMOVE-END */
 			}
 		}
 
-		E('wl'+u+'_mode_msg').style.display = (((wmode == 'sta') || (wmode == 'wet') ||
-/* BCMWL6-BEGIN */
-							(wmode == 'psta') ||
-/* BCMWL6-END */
-							0) ? 'inline' : 'none');
-
 		switch (wmode) {
 			case 'apwds':
 			case 'wds':
@@ -893,14 +887,14 @@ REMOVE-END */
 		    (wmode == 'psta') ||
 /* BCMWL6-END */
 		    0) {
-			if (E('_f_wl'+u+'_radio').checked) {
+			if (E('_f_wl'+u+'_radio').checked && E('_wl'+u+'_net_mode').value != 'disabled') {
 				var bridge = vifs_defined[definedVIFidx(u)][11];
 				var prefix = 'lan'+(bridge == 0 ? '' : bridge);
 				var hasVifs = vifs_defined.some(function(vif) {
 					return vif[2] == u && vif[3] > 0 && E('_f_wl'+vif[0]+'_radio').checked;
 				});
 				clients.push({mode: wmode, physical: String(u).indexOf('.') < 0, bridge: nvram[prefix+'_ifname'] || '',
-				              l2: bridge != 0 && nvram[prefix+'_ipaddr'] == '0.0.0.0', hasVifs: hasVifs, field: b});
+				              secondary: bridge != 0, dhcp: nvram[prefix+'_proto'] == 'dhcp', hasVifs: hasVifs, field: b});
 			}
 			if (a.value == 'n-only') {
 				ferror.set(a, 'N-only is not supported in wireless client modes, use Auto.', quiet || !ok);
@@ -1041,9 +1035,16 @@ REMOVE-END */
 		++activeWans;
 		if (!sta) continue;
 		var field = E('_f_'+sta+'_mode');
-		if (field && (field.value != 'sta' || !E('_f_'+sta+'_radio').checked || assignedSta.indexOf(sta) >= 0)) {
-			ferror.set(field, 'Configure wireless WAN assignments in Basic / Network.', quiet || !ok);
-			ok = 0;
+		if (field) {
+			var msg = '';
+			if (assignedSta.indexOf(sta) >= 0)
+				msg = 'This radio is assigned to more than one WAN. In Basic / Network, select a different uplink for each WAN.';
+			else if (field.value != 'sta' || !E('_f_'+sta+'_radio').checked || E('_'+sta+'_net_mode').value == 'disabled')
+				msg = 'This radio is assigned to a WAN. Enable it in Wireless Client mode or change the WAN uplink in Basic / Network.';
+			if (msg) {
+				ferror.set(field, msg, quiet || !ok);
+				ok = 0;
+			}
 		}
 		assignedSta.push(sta);
 	}
@@ -1056,7 +1057,7 @@ REMOVE-END */
 			ok = 0;
 		}
 	}
-	if (!verifyWirelessClients(clients, activeWans > 0, quiet || !ok))
+	if (!verifyWirelessClients(clients, activeWans > 0, quiet || !ok, nvram.smart_connect_x == '1'))
 		ok = 0;
 	return ok;
 }
@@ -1076,13 +1077,10 @@ function save() {
 		return;
 
 	var a, b, c;
-	var bridgeRadios = 0, oldBridgeRadios = 0, bridgeChanged = false;
+	var bridgeChanged = false;
 	var w, uidx, wmode, sm2, wradio;
 
 	var i, u, vidx, vif;
-/* BCMWL6-BEGIN */
-	var router_restart = 0;
-/* BCMWL6-END */
 
 	var fom = E('t_fom');
 
@@ -1123,6 +1121,15 @@ REMOVE-END */
 					E('_'+c).value = a[i][1];
 			}
 			continue;
+		}
+
+		if (E('_f_wl'+u+'_mode').value != 'sta') {
+			for (var bridge = 0; bridge <= MAX_BRIDGE_ID; ++bridge) {
+				var members = (nvram['lan'+(bridge ? bridge : '')+'_ifnames'] || '').split(/\s+/);
+				var wasMember = members.indexOf(vifs_defined[vif][1]) >= 0 || members.indexOf('wl'+u) >= 0;
+				if (wasMember != (vifs_defined[vif][11]*1 == bridge))
+					bridgeChanged = true;
+			}
 		}
 
 		if (E('_f_wl'+u+'_mode').value != 'sta' && vifs_defined[vif][11]*1 != bridgeNone) {
@@ -1175,17 +1182,11 @@ REMOVE-END */
 
 /* primary VIF */
 		if (u.indexOf('.') < 0) {
-			var isBridge = wradio && /^(wet|psta)$/.test(wmode);
-			var wasBridge = nvram['wl'+u+'_radio'] == '1' && /^(wet|psta)$/.test(nvram['wl'+u+'_mode']);
-			if (isBridge) ++bridgeRadios;
-			if (wasBridge) ++oldBridgeRadios;
-			if (wasBridge != isBridge)
+			var isBridge = wradio && E('_wl'+u+'_net_mode').value != 'disabled' && /^(wet|psta)$/.test(wmode);
+			var wasBridge = nvram['wl'+u+'_radio'] == '1' && nvram['wl'+u+'_net_mode'] != 'disabled' && /^(wet|psta)$/.test(nvram['wl'+u+'_mode']);
+			if (wasBridge != isBridge || (isBridge && wmode != nvram['wl'+u+'_mode']))
 				bridgeChanged = true;
-			else if (isBridge) {
-				var bridge = vifs_defined[vif][11];
-				var members = (nvram['lan'+(bridge == 0 ? '' : bridge)+'_ifnames'] || '').split(/\s+/);
-				if (members.indexOf(vifs_defined[vif][1]) < 0) bridgeChanged = true;
-			}
+
 			E('_wl'+u+'_nband').value = selectedBand(wl_ifidxx(u));
 
 			a = [];
@@ -1317,29 +1318,8 @@ REMOVE-END */
 		E('_wl'+u+'_key').value = (a) ? a.value : '1';
 	}
 
-/* BCMWL6-BEGIN */
-	for (vidx = 0; vidx < vifs_possible.length; ++vidx) {
-		u = vifs_possible[vidx][0].toString();
-		if (definedVIFidx(u) < 0)
-			continue;
-
-		var check_psta = fom['wl'+u+'_mode'].value;
-
-		if ((check_psta == 'psta') && (nvram['wl'+u+'_mode'] != check_psta))
-			router_restart = 1;
-	}
-
-	if (router_restart) {
-		fom._service.value = '*'; /* special case for Media Bridge mode: restart all */
-	}
-	else {
-		fom._service.value = 'wlgui-restart'; /* always restart wireless */
-	}
-/* BCMWL6-END */
-
-	/* Bridge membership and DNS/DHCP must be rebuilt for the whole LAN. */
-	if (bridgeRadios > 1 || oldBridgeRadios > 1 || (bridgeChanged && nvram.wan_proto != 'disabled'))
-		fom._service.value = '*';
+	/* Topology changes rebuild LAN services; credential-only edits restart wireless. */
+	fom._service.value = bridgeChanged ? '*' : 'wlgui-restart';
 	do_pre_submit_form(fom);
 
 /* REMOVE-BEGIN
@@ -1361,15 +1341,10 @@ function earlyInit() {
 
 	for (var uidx = 0; uidx < wl_ifaces.length; ++uidx) {
 		var u = wl_fface(uidx).toString();
-		var bridged = bridgeNone;
 		if (u) {
 			var wmode = (((nvram['wl'+u+'_mode']) == 'ap') && ((nvram['wl'+u+'_wds_enable']) == '1')) ? 'apwds': (nvram['wl'+u+'_mode']);
 
-			for (var i = 0 ; i <= MAX_BRIDGE_ID ; i++) {
-				var j = (i == 0) ? '' : i.toString();
-				if (nvram['lan'+j+'_ifnames'].split(/\s+/).indexOf(wl_ifaces[uidx][0]) >= 0)
-					bridged = i;
-			}
+			var bridged = wirelessSavedBridge(wl_ifaces[uidx]);
 
 			var wlvifs = wl_ifaces[uidx][7].toString();
 			vifs_defined.push([
@@ -1591,7 +1566,7 @@ for (var i = 0; i <= MAX_BRIDGE_ID; ++i) {
 					{ title: 'Enable Interface', name: 'f_wl'+u+'_radio', type: 'checkbox', value: (nvram['wl'+u+'_radio'] == '1' && nvram['wl'+u+'_net_mode'] != 'disabled') },
 					{ title: 'AP Isolation', name: 'f_wl'+u+'_ap_isolate', type: 'checkbox', value: nvram['wl'+u+'_ap_isolate'] == '1' },
 					{ title: 'MAC Address', text: '<a href="advanced-mac.asp">'+(nvram['wl'+u+'_hwaddr'] || mac_null)+'<\/a>'+' &nbsp; <b id="wl'+u+'_hwaddr_msg" style="display:none"><small>(warning: WL driver reports BSSID <a href="advanced-mac.asp">'+((typeof(wl_ifaces[wl_ifidxx(u)]) != 'undefined') ? wl_ifaces[wl_ifidxx(u)][9] : '')+'<\/a>)<\/small><\/b>' },
-					{ title: 'Wireless Mode', name: 'f_wl'+u+'_mode', type: 'select', options: wl_modes_available, value: (nvram['wl'+u+'_mode'] == 'ap' && nvram['wl'+u+'_wds_enable'] == '1') ? 'apwds' : nvram['wl'+u+'_mode'], suffix: ' &nbsp; <b id="wl'+u+'_mode_msg" style="display:none"><small>(note: you might wish to cross-check settings later on <a href="basic-network.asp">Basic/Network<\/a>)<\/small><\/b>' }
+					{ title: 'Wireless Mode', name: 'f_wl'+u+'_mode', type: 'select', options: wl_modes_available, value: (nvram['wl'+u+'_mode'] == 'ap' && nvram['wl'+u+'_wds_enable'] == '1') ? 'apwds' : nvram['wl'+u+'_mode'] }
 				);
 
 /* only if primary VIF */

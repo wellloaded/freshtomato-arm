@@ -366,29 +366,53 @@ function generate_wep(u) {
 	verifyFields(null, 1);
 }
 
+function wirelessBridgeHasInterface(ifnames, iface) {
+	var members = (ifnames || '').split(/\s+/);
+	return (iface[0] && members.indexOf(iface[0]) >= 0) || members.indexOf('wl'+iface[1]) >= 0;
+}
+
+function wirelessSavedBridge(iface) {
+	var bridge = MAX_BRIDGE_ID + 1;
+	for (var i = 0; i <= MAX_BRIDGE_ID; ++i) {
+		var prefix = 'lan'+(i ? i : '');
+		if (nvram[prefix+'_ifname'] && wirelessBridgeHasInterface(nvram[prefix+'_ifnames'], iface)) {
+			if (bridge <= MAX_BRIDGE_ID)
+				return MAX_BRIDGE_ID + 1;
+			bridge = i;
+		}
+	}
+	return bridge;
+}
+
 // Independent bridge uplinks require separate LAN bridges.
-function verifyWirelessClients(clients, routed, quiet) {
+function verifyWirelessClients(clients, routed, quiet, steering) {
 	var bridges = [];
+	var ok = 1;
 	for (var i = 0; i < clients.length; ++i) {
 		var client = clients[i];
 		var message = '';
-		if (!client.physical)
-			message = 'Wireless uplinks must use physical radios.';
+		if (steering)
+			message = 'In Basic / Network, turn off Wireless Band Steering to use this wireless mode.';
+		else if (!client.physical)
+			message = 'Use a physical wireless radio for this uplink. In Advanced / Virtual Wireless, change this virtual interface to Access Point or disable it.';
 		else if (client.mode == 'sta')
 			continue;
-		else if (client.mode == 'psta' && client.hasVifs)
-			message = 'Disable virtual interfaces on Media Bridge radios.';
+		else if (client.hasVifs)
+			message = 'This wireless bridge radio has an enabled virtual interface. In Advanced / Virtual Wireless, disable its virtual interfaces and save, then configure this radio as a bridge.';
 		else if (!client.bridge)
-			message = 'Assign this wireless bridge radio to a LAN in Advanced / VLAN.';
-		else if (routed && !client.l2)
-			message = 'With WAN enabled, use a secondary LAN with IP address 0.0.0.0 (L2 only).';
+			message = 'Choose exactly one '+(routed ? 'secondary LAN (for example LAN1 / br1)' : 'LAN')+' for this radio under Advanced / VLAN > Wireless bridging, below the Ethernet VLAN table.';
+		else if (routed && !client.secondary)
+			message = 'This radio is on LAN0 (br0). Under Advanced / VLAN > Wireless bridging, move the radio itself to a secondary LAN (for example LAN1 / br1) and save.';
+		else if (routed && client.dhcp)
+			message = 'This radio uses '+client.bridge+', where Tomato DHCP is enabled. In Basic / Network, edit that LAN, clear DHCP and save. The upstream network must provide DHCP.';
 		else if (bridges.indexOf(client.bridge) >= 0)
-			message = 'Assign each wireless bridge radio to a separate LAN bridge.';
+			message = 'Another wireless bridge radio is assigned to '+client.bridge+'. Select a different LAN for this radio under Advanced / VLAN > Wireless bridging.';
 		if (message) {
-			ferror.set(client.field, message, quiet);
-			return 0;
+			ferror.set(client.field, message, quiet || !ok);
+			ok = 0;
 		}
-		bridges.push(client.bridge);
+		if (client.bridge)
+			bridges.push(client.bridge);
 	}
-	return 1;
+	return ok;
 }
