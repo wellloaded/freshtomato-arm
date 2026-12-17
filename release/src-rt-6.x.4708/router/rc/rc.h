@@ -243,6 +243,9 @@ extern void mwan_pbr_update(int wan_unit, int up);
 /* network.c */
 extern void set_host_domain_name(void);
 extern void set_et_qos_mode(void);
+#define WIRELESS_BRIDGE_WEB 1
+#define WIRELESS_BRIDGE_MB  2
+extern int wireless_bridge_uplinks(unsigned char uplinks[BRIDGE_COUNT]);
 extern void start_lan(void);
 extern void stop_lan(void);
 extern void hotplug_net(void);

@@ -1444,6 +1444,42 @@ void ndp_proxy(const char *ifname, int enable)
 }
 #endif /* TCONFIG_IPV6 */
 
+static int bridge_has_uplink(int idx, int unit, int subunit, void *param)
+{
+	char ifname[32], nvif[16], key[32];
+	unsigned int bridge;
+	unsigned char *uplinks = param;
+
+	unsigned char mode = is_wet(idx, unit, subunit, param) ? WIRELESS_BRIDGE_WEB : 0;
+#ifdef TCONFIG_BCMWL6
+	if (is_psta(idx, unit, subunit, param))
+		mode = WIRELESS_BRIDGE_MB;
+#endif
+
+	if (!mode || !nvram_match(wl_nvname("radio", unit, 0), "1") ||
+	    nvram_match(wl_nvname("net_mode", unit, 0), "disabled") ||
+	    (subunit > 0 && !nvram_match(wl_nvname("bss_enabled", unit, subunit), "1")))
+		return 0;
+
+	strlcpy(ifname, nvram_safe_get(wl_nvname("ifname", unit, subunit)), sizeof(ifname));
+	if (subunit > 0)
+		snprintf(nvif, sizeof(nvif), "wl%d.%d", unit, subunit);
+	else
+		snprintf(nvif, sizeof(nvif), "wl%d", unit);
+	for (bridge = 0; bridge < BRIDGE_COUNT; ++bridge) {
+		const char *members = bridge_nvram_get(bridge, "ifnames", key, sizeof(key));
+		if (find_in_list(members, nvif) || (*ifname && find_in_list(members, ifname)))
+			uplinks[bridge] |= mode;
+	}
+	return 1;
+}
+
+int wireless_bridge_uplinks(unsigned char uplinks[BRIDGE_COUNT])
+{
+	memset(uplinks, 0, BRIDGE_COUNT);
+	return foreach_wif(1, uplinks, bridge_has_uplink);
+}
+
 void start_lan(void)
 {
 	logmsg(LOG_DEBUG, "*** IN %s: %d", __FUNCTION__, __LINE__);

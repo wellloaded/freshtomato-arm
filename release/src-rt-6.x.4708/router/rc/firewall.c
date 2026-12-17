@@ -50,6 +50,7 @@ char wan6face[IFNAMSIZ + 1];
 char dmz_ifname[IFNAMSIZ + 1];
 #endif
 static int can_enable_fastnat;
+static unsigned char l2_lan[BRIDGE_COUNT];
 
 #ifdef DEBUG_IPTFILE
 static int debug_only = 0;
@@ -1049,7 +1050,7 @@ static void nat_table(void)
 		break;
 		default: /* 0 = all (same as block_loopback=0) */
 			for (i = 0; i < BRIDGE_COUNT; i++) {
-				if ((strcmp(lanface[i], "") != 0 && strcmp(lanmask[i], "") != 0) || (i == 0))
+				if (!l2_lan[i] && ((strcmp(lanface[i], "") != 0 && strcmp(lanmask[i], "") != 0) || (i == 0)))
 					ipt_write("-A POSTROUTING -o %s -s %s/%s -d %s/%s -j SNAT --to-source %s\n", lanface[i], lanaddr[i], lanmask[i], lanaddr[i], lanmask[i], lanaddr[i]);
 			}
 		break;
@@ -1309,6 +1310,15 @@ static void filter_forward(void)
 	if (ipv6_enabled)
 		ip6t_write("-A FORWARD -m rt --rt-type 0 -j DROP\n");
 #endif
+
+	/* Leave forwarding within each bridge to the bridge itself. */
+	for (i = 0; i < BRIDGE_COUNT; i++) {
+		if (!*lanface[i] || !l2_lan[i])
+			continue;
+		ip46t_write(ipv6_enabled, "-A FORWARD -i %s ! -o %s -j DROP\n"
+		                         "-A FORWARD -o %s ! -i %s -j DROP\n",
+		            lanface[i], lanface[i], lanface[i], lanface[i]);
+	}
 
 	/* Prevent LAN clients from bypassing local DNS via DoT or DoQ */
 	if (nvram_get_int("dns_block_dotq")) {
@@ -1877,10 +1887,13 @@ int start_firewall(void)
 
 	chains_log_detection();
 
+	wireless_bridge_uplinks(l2_lan);
 	for (n = 0; n < BRIDGE_COUNT; n++) {
 		strlcpy(lanface[n], bridge_nvram_get(n, "ifname", buf, sizeof(buf)), sizeof(lanface[n]));
 		strlcpy(lanaddr[n], bridge_nvram_get(n, "ipaddr", buf, sizeof(buf)), sizeof(lanaddr[n]));
 		strlcpy(lanmask[n], bridge_nvram_get(n, "netmask", buf, sizeof(buf)), sizeof(lanmask[n]));
+		if (strcmp(lanaddr[n], "0.0.0.0") == 0)
+			l2_lan[n] = 1;
 	}
 
 	for (mwan = 1; mwan <= mwan_count; mwan++) {

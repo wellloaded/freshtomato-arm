@@ -50,34 +50,6 @@ pid_t pid_dnsmasq = -1;
 static void start_dnsmasq_wet(void);
 static unsigned char bridge_uplinks[BRIDGE_COUNT];
 
-static int bridge_has_uplink(int idx, int unit, int subunit, void *param)
-{
-	char ifname[32], nvif[16], key[32];
-	unsigned int bridge;
-	unsigned char *uplinks = param;
-
-	if ((!is_wet(idx, unit, subunit, param)
-#ifdef TCONFIG_BCMWL6
-	     && !is_psta(idx, unit, subunit, param)
-#endif
-	    ) || !nvram_match(wl_nvname("radio", unit, 0), "1") ||
-	    nvram_match(wl_nvname("net_mode", unit, 0), "disabled") ||
-	    (subunit > 0 && !nvram_match(wl_nvname("bss_enabled", unit, subunit), "1")))
-		return 0;
-
-	strlcpy(ifname, nvram_safe_get(wl_nvname("ifname", unit, subunit)), sizeof(ifname));
-	if (subunit > 0)
-		snprintf(nvif, sizeof(nvif), "wl%d.%d", unit, subunit);
-	else
-		snprintf(nvif, sizeof(nvif), "wl%d", unit);
-	for (bridge = 0; bridge < BRIDGE_COUNT; ++bridge) {
-		const char *members = bridge_nvram_get(bridge, "ifnames", key, sizeof(key));
-		if (find_in_list(members, nvif) || (*ifname && find_in_list(members, ifname)))
-			uplinks[bridge] = 1;
-	}
-	return 1;
-}
-
 static int bridge_has_l3(unsigned int bridge)
 {
 	char key[32];
@@ -996,8 +968,7 @@ void start_dnsmasq(void) {
 
 	mwan_num = mwan_active_num();
 	/* Take one snapshot for all writers; foreach_wif probes the wireless driver. */
-	memset(bridge_uplinks, 0, sizeof(bridge_uplinks));
-	bridge_mode = foreach_wif(1, bridge_uplinks, bridge_has_uplink);
+	bridge_mode = wireless_bridge_uplinks(bridge_uplinks);
 	/* Preserve the DNS-only bridge appliance behavior when routing is disabled. */
 	if (!mwan_num && bridge_mode) {
 		logmsg(LOG_INFO, "starting dnsmasq without DHCP for wireless bridge mode");
