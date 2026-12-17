@@ -433,12 +433,14 @@ static int wlconf(char *ifname, int unit, int subunit)
 #ifdef TCONFIG_BCMBSD
 	if (subunit == -1) {
 		snprintf(prefix, sizeof(prefix), "wl%d_", unit);
-		if ((unit == 0) && nvram_get_int("smart_connect_x") == 1) { /* band steering enabled --> sync wireless settings to first module */
+		if ((unit == 0) && nvram_get_int("smart_connect_x") == 1 && !wl_client(unit, subunit)) { /* band steering enabled --> sync wireless settings to first module */
 
 			foreach(word, nvram_safe_get("wl_ifnames"), next)
 				wlif_count++;
 
 			for (i = unit + 1; i < wlif_count; i++) {
+				if (wl_client(i, 0))
+					continue;
 				snprintf(prefix2, sizeof(prefix2), "wl%d_", i);
 				nvram_set(strlcat_r(prefix2, "ssid", tmp2, sizeof(tmp2)), nvram_safe_get(strlcat_r(prefix, "ssid", tmp, sizeof(tmp))));
 				nvram_set(strlcat_r(prefix2, "key", tmp2, sizeof(tmp2)), nvram_safe_get(strlcat_r(prefix, "key", tmp, sizeof(tmp))));
@@ -1122,7 +1124,7 @@ void start_lan_wl(void)
 	char *lan_ifname;
 	char *wl_ifnames, *ifname, *p;
 	uint32 ip;
-	int unit, subunit, sta;
+	int unit, subunit;
 	char tmp[32];
 	char br;
 #ifndef TCONFIG_BCM714
@@ -1145,7 +1147,6 @@ void start_lan_wl(void)
 #endif
 			inet_aton(bridge_nvram_get(br, "ipaddr", tmp, sizeof(tmp)), (struct in_addr *)&ip);
 
-			sta = 0;
 
 			if ((wl_ifnames = strdup(bridge_nvram_get(br, "ifnames", tmp, sizeof(tmp)))) != NULL) {
 				p = wl_ifnames;
@@ -1205,7 +1206,6 @@ void start_lan_wl(void)
 							}
 						}
 
-						sta |= (strcmp(mode, "sta") == 0);
 						if ((strcmp(mode, "ap") != 0) && (strcmp(mode, "wet") != 0)
 #ifdef TCONFIG_BCMWL6
 						    && (strcmp(mode, "psta") != 0)
@@ -1251,6 +1251,7 @@ void stop_wireless(void) {
 void start_wireless(void) {
 	char prefix[] = "wanXX";
 	unsigned int unit;
+	int proto;
 
 #ifdef TCONFIG_BCMWL6
 	wl_sta_prepare();
@@ -1266,8 +1267,11 @@ void start_wireless(void) {
 			continue;
 		logmsg(LOG_INFO, "wireless client WAN: starting %s (WL up)", prefix);
 		start_wan_if(prefix);
-		sleep(5);
-		force_to_dial(prefix);
+		proto = get_wanx_proto(prefix);
+		if (proto == WP_PPPOE || proto == WP_PPTP || proto == WP_L2TP) {
+			sleep(5);
+			force_to_dial(prefix);
+		}
 	}
 
 }
@@ -1449,7 +1453,7 @@ void start_lan(void)
 	char *lan_ifnames, *ifname, *p;
 	int sfd;
 	uint32 ip;
-	int unit, subunit, sta;
+	int unit, subunit;
 	int hwaddrset;
 	char eabuf[32];
 	char tmp[32];
@@ -1512,7 +1516,6 @@ void start_lan(void)
 			inet_aton(bridge_nvram_get(br, "ipaddr", tmp, sizeof(tmp)), (struct in_addr *)&ip);
 
 			hwaddrset = 0;
-			sta = 0;
 
 			if ((lan_ifnames = strdup(bridge_nvram_get(br, "ifnames", tmp, sizeof(tmp)))) != NULL) {
 				p = lan_ifnames;
@@ -1631,7 +1634,6 @@ void start_lan(void)
 							}
 						}
 
-						sta |= (strcmp(mode, "sta") == 0);
 						if ((strcmp(mode, "ap") != 0) && (strcmp(mode, "wet") != 0)
 #ifdef TCONFIG_BCMWL6
 						    && (strcmp(mode, "psta") != 0)

@@ -743,7 +743,8 @@ void create_wanx_mac(char *prefix, int mac_plus)
 /* An assigned WAN owns its radio only while the STA configuration is enabled. */
 char *wireless_wan_ifname(const char *prefix)
 {
-	char key[32];
+	char key[32], previous[32], ifkey[32];
+	int wan;
 	const char *sta = prefix_nvram_get(prefix, "sta", key, sizeof(key));
 
 	if (!*sta || !prefix_nvram_match(sta, "mode", "sta", key, sizeof(key)) ||
@@ -755,6 +756,14 @@ char *wireless_wan_ifname(const char *prefix)
 	   )
 		return "";
 
+	/* An old configuration must not start two WAN clients on one radio. */
+	for (wan = 1; wan < get_wan_unit(prefix) && wan <= (int)mwan_active_num(); ++wan) {
+		const char *other = wan_nvram_get(wan, "sta", previous, sizeof(previous));
+		if (*other && (!strcmp(sta, other) ||
+		    !strcmp(prefix_nvram_get(sta, "ifname", key, sizeof(key)),
+		            prefix_nvram_get(other, "ifname", ifkey, sizeof(ifkey)))))
+			return "";
+	}
 	return prefix_nvram_get(sta, "ifname", key, sizeof(key));
 }
 

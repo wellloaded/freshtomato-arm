@@ -3121,11 +3121,11 @@ static int svc_exec_simple(const struct svc_entry *svc, const char *service, int
 				restart_firewall();
 			}
 			return 1;
-		case SVCOP_WIRELESS: /* for tomato user --> 'service wl start' will restart wl allways (failsafe, even if wl was not stopped!) */
-			if (act_stop)
-				stop_wireless();
+		case SVCOP_WIRELESS: /* A start also stops wireless first, for CLI callers. */
 			if (act_start)
 				restart_wireless();
+			else if (act_stop)
+				stop_wireless();
 			return 1;
 		case SVCOP_WLGUI: /* for GUI to restart wireless (only stop wl once!) */
 			if (act_stop)
