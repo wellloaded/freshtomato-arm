@@ -34,6 +34,7 @@ var lastjiffiestotal = 0, lastjiffiesidle = 0, lastjiffiesusage = 100;
 
 <script>
 //	<% jsdefaults(); %>
+<% lanip(3); %>
 var wmo = {'ap':'Access Point','sta':'Wireless Client','wet':'Wireless Ethernet Bridge','wds':'WDS'
 /* BCMWL6-BEGIN */
 	   ,'psta':'Media Bridge'
@@ -640,13 +641,15 @@ function init() {
 <script>
 	var s = '';
 	var t = '';
+	if (typeof lanmgmt == 'undefined') var lanmgmt = [];
+	if (typeof lanip == 'undefined') var lanip = [];
 	for (var i = 0 ; i <= MAX_BRIDGE_ID ; i++) {
 		var j = (i == 0) ? '' : i.toString();
-		if (nvram['lan'+j+'_ifname'].length > 0) {
-			var l2Only = (nvram['lan'+j+'_ipaddr'] == '0.0.0.0');
+		if (nvram['lan'+j+'_ifname']) {
+			var l2Only = (nvram['lan'+j+'_ipaddr'] == '0.0.0.0' || lanmgmt[i]);
 			if (!l2Only && (nvram['lan'+j+'_proto'] == 'dhcp')) {
-				if ((!fixIP(nvram.dhcpd_startip)) || (!fixIP(nvram.dhcpd_endip))) {
-					var x = nvram['lan'+j+'_ipaddr'].split('.').splice(0, 3).join('.')+'.';
+				if (!fixIP(nvram['dhcpd'+j+'_startip'] || '') || !fixIP(nvram['dhcpd'+j+'_endip'] || '')) {
+					var x = (nvram['lan'+j+'_ipaddr'] || '').split('.').splice(0, 3).join('.')+'.';
 					nvram['dhcpd'+j+'_startip'] = x + 2;
 					nvram['dhcpd'+j+'_endip'] = x + 50;
 				}
@@ -659,7 +662,22 @@ function init() {
 			}
 			t += ((t.length > 0) && (t.charAt(t.length - 1) != ' ')) ? '<br>' : '';
 			t += '<b>br'+i+'<\/b> (LAN'+i+') - ';
-			if (l2Only)
+			var members = (nvram['lan'+j+'_ifnames'] || '').split(/\s+/);
+			var radios = [];
+			for (var r = 0; r < wl_ifaces.length; ++r) {
+				var iface = wl_ifaces[r];
+				var unit = iface[1];
+				var mode = nvram['wl'+unit+'_mode'] || '';
+				if (mode != 'sta' && (members.indexOf(iface[0]) >= 0 || members.indexOf('wl'+unit) >= 0))
+					radios.push('wl'+unit+' '+(mode == 'wet' ? 'WEB' : mode == 'psta' ? 'MB' : mode == 'ap' ? 'AP' : mode.toUpperCase()));
+			}
+			if (radios.length) t += escapeHTML(radios.join(', '))+' - ';
+			var ip = lanip[i] && lanip[i] != '0.0.0.0' ? lanip[i] : '';
+			var dhcp = nvram['lan'+j+'_dhcp'] == '1';
+			if (lanmgmt[i] || l2Only && (ip || dhcp))
+				t += 'L2 bridge &rarr; '+(lanmgmt[i] ? 'br'+i+'-mgmt ' : '')+
+				     (ip ? 'management IP '+escapeHTML(ip)+(dhcp ? ' (DHCP)' : '') : (dhcp ? 'waiting for DHCP' : 'no management IP'));
+			else if (l2Only)
 				t += 'L2 only';
 			else {
 				t += nvram['lan'+j+'_ipaddr'];
@@ -669,9 +687,17 @@ function init() {
 		}
 	}
 
+	var wanRadios = [];
+	for (var w = 0; w < MAXWAN_NUM; ++w) {
+		var wp = 'wan'+(w ? w + 1 : '');
+		if (w < nvram.mwan_num && nvram[wp+'_proto'] != 'disabled' && nvram[wp+'_sta'])
+			wanRadios.push('WAN'+w+' - '+escapeHTML(nvram[wp+'_sta'])+' WC');
+	}
+
 	var lanFields = [
 		{ title: 'Router MAC Address', text: nvram.lan_hwaddr },
 		{ title: 'Router IP Addresses', text: t },
+		{ title: 'Wireless WAN', text: wanRadios.join('<br>'), ignore: !wanRadios.length },
 		{ title: 'Gateway', text: nvram.lan_gateway, ignore: nvram.wan_proto != 'disabled' }
 	];
 /* IPV6-BEGIN */
@@ -690,7 +716,7 @@ function init() {
 /* IPV6-END */
 	lanFields.push(
 		{ title: 'DNS', rid: 'dns', text: nvram.wan_dns, ignore: nvram.wan_proto != 'disabled' },
-		{ title: 'DHCP', text: s }
+		{ title: 'DHCP Server', text: s }
 	);
 	createFieldTable('', lanFields);
 </script>
