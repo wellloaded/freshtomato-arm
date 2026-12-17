@@ -365,3 +365,19 @@ function generate_wep(u) {
 	E('_wl'+u+'_key4').value = _wepgen(pass, 6);
 	verifyFields(null, 1);
 }
+
+// Independent bridge uplinks require separate LAN bridges.
+function wirelessClientConflict(clients, routed) {
+	if (clients.some(function(client) { return !client.physical; }))
+		return 'Wireless uplinks must use physical radios.';
+	clients = clients.filter(function(client) { return client.mode != 'sta'; });
+	if (clients.some(function(client) { return client.mode == 'psta' && client.hasVifs; }))
+		return 'Disable virtual interfaces on Media Bridge radios.';
+	if (!clients.length) return '';
+	if (routed && clients.some(function(client) { return !client.l2; }))
+		return 'With WAN enabled, assign each wireless bridge radio to a separate secondary LAN with IP address 0.0.0.0 (L2 only).';
+	var bridges = clients.map(function(client) { return client.bridge; });
+	if (bridges.indexOf('') >= 0 || new Set(bridges).size != bridges.length)
+		return 'Assign each wireless bridge radio to a separate LAN bridge.';
+	return '';
+}

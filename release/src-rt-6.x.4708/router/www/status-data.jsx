@@ -219,8 +219,17 @@ for (var uidx = 0; uidx < wl_ifaces.length; ++uidx) {
 		wlstats[uidx].ifstatus = '<b>Down</b>';
 	else {
 		wlstats[uidx].ifstatus = 'Up';
+		/* A wireless WAN can also remain in a LAN interface list. */
+		for (i = 1; i <= nvram.mwan_num; ++i) {
+			var suffix = (i == 1) ? '' : i.toString();
+			if (nvram['wan'+suffix+'_proto'] != 'disabled' && nvram['wan'+suffix+'_sta'] == 'wl'+wl_fface(uidx)) {
+				wlstats[uidx].ifstatus += ' (WAN'+(i - 1)+')';
+				break;
+			}
+		}
+		if (i <= nvram.mwan_num) continue;
 		for (i = 0; i < xifs[0].length ; ++i) {
-			if ((nvram[xifs[0][i]+'_ifnames']).indexOf(wl_ifaces[uidx][0]) >= 0) {
+			if ((nvram[xifs[0][i]+'_ifnames'] || '').split(/\s+/).indexOf(wl_ifaces[uidx][0]) >= 0) {
 				wlstats[uidx].ifstatus = wlstats[uidx].ifstatus+' ('+xifs[1][i]+')';
 				break;
 			}
