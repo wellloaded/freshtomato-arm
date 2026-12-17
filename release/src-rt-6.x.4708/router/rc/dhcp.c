@@ -590,8 +590,8 @@ static int dhcpc_bridge_event(const char *event, const char *ifname)
 	for (bridge = 0; bridge < BRIDGE_COUNT; bridge++) {
 		snprintf(name, sizeof(name), WEB_MGMT_IFNAME, bridge);
 		if (if_nametoindex(name) ? !strcmp(ifname, name) :
-		    bridge > 0 && !strcmp(ifname, bridge_nvram_get(bridge, "ifname", key, sizeof(key))) &&
-		    !strcmp(bridge_nvram_get(bridge, "ipaddr", key, sizeof(key)), "0.0.0.0"))
+		    (bridge > 0 || get_wan_proto() != WP_DISABLED) && !strcmp(ifname, bridge_nvram_get(bridge, "ifname", key, sizeof(key))) &&
+		    (bridge == 0 || !strcmp(bridge_nvram_get(bridge, "ipaddr", key, sizeof(key)), "0.0.0.0")))
 			break;
 	}
 	if (bridge == BRIDGE_COUNT ||
@@ -620,7 +620,7 @@ int dhcpc_lan_main(int argc, char **argv)
 
 	if (argc < 2 || !*safe_getenv("interface"))
 		return EINVAL;
-	if (strcmp(safe_getenv("interface"), nvram_safe_get("lan_ifname")) != 0)
+	if (strcmp(safe_getenv("interface"), nvram_safe_get("lan_ifname")) != 0 || get_wan_proto() != WP_DISABLED)
 		return dhcpc_bridge_event(argv[1], safe_getenv("interface"));
 	if (!wait_action_idle(10) || get_wan_proto() != WP_DISABLED || !nvram_get_int("lan_dhcp"))
 		return 0;
@@ -661,11 +661,12 @@ void start_dhcpc_lan(void)
 			continue;
 		if (uplinks[bridge] & WIRELESS_BRIDGE_WEB) {
 			snprintf(bridge_ifname, sizeof(bridge_ifname), WEB_MGMT_IFNAME, bridge);
-			if (!if_nametoindex(bridge_ifname) || (!bridge && wan_proto != WP_DISABLED))
+			if (!if_nametoindex(bridge_ifname))
 				continue;
 		}
 		else {
-			if (!bridge || strcmp(bridge_nvram_get(bridge, "ipaddr", key, sizeof(key)), "0.0.0.0"))
+			if ((!bridge && (wan_proto == WP_DISABLED || !(uplinks[0] & WIRELESS_BRIDGE_MB))) ||
+			    (bridge && strcmp(bridge_nvram_get(bridge, "ipaddr", key, sizeof(key)), "0.0.0.0")))
 				continue;
 			strlcpy(bridge_ifname, bridge_nvram_get(bridge, "ifname", key, sizeof(key)), sizeof(bridge_ifname));
 			if (!*bridge_ifname)

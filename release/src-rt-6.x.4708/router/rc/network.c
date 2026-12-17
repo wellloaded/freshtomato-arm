@@ -1756,6 +1756,9 @@ void start_lan(void)
 			start_web_management(br, lan_ifname, dhcp || !*ipaddr || !strcmp(ipaddr, "0.0.0.0") ? NULL : ipaddr,
 			                     dhcp || !*ipaddr || !strcmp(ipaddr, "0.0.0.0") ? NULL : nvram_safe_get(tmp2));
 		}
+		else if (br == 0 && (uplinks[br] & WIRELESS_BRIDGE_MB) &&
+		         get_wan_proto() != WP_DISABLED && nvram_get_int("lan_dhcp"))
+			ifconfig(lan_ifname, IFUP | IFF_ALLMULTI, "0.0.0.0", NULL);
 		else
 			ifconfig(lan_ifname, IFUP | IFF_ALLMULTI, nvram_safe_get(tmp), nvram_safe_get(tmp2));
 

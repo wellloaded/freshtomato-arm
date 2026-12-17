@@ -24,7 +24,7 @@
 
 <script>
 
-//	<% nvram ("t_model_name,vlan0ports,vlan1ports,vlan2ports,vlan3ports,vlan4ports,vlan5ports,vlan6ports,vlan7ports,vlan8ports,vlan9ports,vlan10ports,vlan11ports,vlan12ports,vlan13ports,vlan14ports,vlan15ports,vlan0hwname,vlan1hwname,vlan2hwname,vlan3hwname,vlan4hwname,vlan5hwname,vlan6hwname,vlan7hwname,vlan8hwname,vlan9hwname,vlan10hwname,vlan11hwname,vlan12hwname,vlan13hwname,vlan14hwname,vlan15hwname,wan_ifnameX,wan_proto,wan_sta,manual_boot_nv,boardtype,boardflags,lan_ifname,lan_ifnames,lan_proto,vlan0tag,vlan0vid,vlan1vid,vlan2vid,vlan3vid,vlan4vid,vlan5vid,vlan6vid,vlan7vid,vlan8vid,vlan9vid,vlan10vid,vlan11vid,vlan12vid,vlan13vid,vlan14vid,vlan15vid,model,wl_ssid,wl_radio,wl_bss_enabled,wl_net_mode,wl_nband,boardnum,boardrev,trunk_vlan_so,mwan_num,smart_connect_x,eth_desc");%>
+//	<% nvram ("t_model_name,vlan0ports,vlan1ports,vlan2ports,vlan3ports,vlan4ports,vlan5ports,vlan6ports,vlan7ports,vlan8ports,vlan9ports,vlan10ports,vlan11ports,vlan12ports,vlan13ports,vlan14ports,vlan15ports,vlan0hwname,vlan1hwname,vlan2hwname,vlan3hwname,vlan4hwname,vlan5hwname,vlan6hwname,vlan7hwname,vlan8hwname,vlan9hwname,vlan10hwname,vlan11hwname,vlan12hwname,vlan13hwname,vlan14hwname,vlan15hwname,wan_ifnameX,wan_proto,wan_sta,manual_boot_nv,boardtype,boardflags,lan_ifname,lan_ifnames,lan_proto,lan_ipaddr,lan_dhcp,vlan0tag,vlan0vid,vlan1vid,vlan2vid,vlan3vid,vlan4vid,vlan5vid,vlan6vid,vlan7vid,vlan8vid,vlan9vid,vlan10vid,vlan11vid,vlan12vid,vlan13vid,vlan14vid,vlan15vid,model,wl_ssid,wl_radio,wl_bss_enabled,wl_net_mode,wl_nband,boardnum,boardrev,trunk_vlan_so,mwan_num,smart_connect_x,eth_desc");%>
 
 var cprefix = 'advanced_vlan';
 var port_vlan_supported = 0;
@@ -939,7 +939,7 @@ function verifyFields(focused, quiet) {
 		});
 		var prefix = lanPrefix(Number(wlan.value));
 		clients.push({mode: mode, physical: wl_sunit(uidx) < 0, bridge: nvram[prefix+'_ifname'] || '',
-		              secondary: Number(wlan.value) != 0, dhcp: nvram[prefix+'_proto'] == 'dhcp', hasVifs: hasVifs, field: wlan});
+		              ip: nvram[prefix+'_ipaddr'], autoIP: nvram[prefix+'_dhcp'] == '1', secondary: Number(wlan.value) != 0, dhcp: nvram[prefix+'_proto'] == 'dhcp', hasVifs: hasVifs, field: wlan});
 	}
 	return verifyWirelessClients(clients, nvram.wan_proto != 'disabled', quiet, nvram.smart_connect_x == '1') && ok;
 }

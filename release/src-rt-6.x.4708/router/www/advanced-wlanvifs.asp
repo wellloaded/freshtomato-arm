@@ -28,7 +28,7 @@ var lastjiffiestotal = 0, lastjiffiesidle = 0, lastjiffiesusage = 100;
 
 <script>
 
-//	<% nvram("wl_auth,wl_auth_mode,wl_ap_isolate,wl_bss_enabled,wl_channel,wl_closed,wl_corerev,wl_crypto,wl_hwaddr,wl_ifname,wl_key,wl_key1,wl_key2,wl_key3,wl_key4,wl_lazywds,wl_mode,wl_nband,wl_nbw_cap,wl_nctrlsb,wl_net_mode,wl_passphrase,wl_phytype,wl_radio,wl_radius_ipaddr,wl_radius_key,wl_radius_port,wl_security_mode,wl_ssid,wl_vifs,wl_wds,wl_wds_enable,wl_wep_bit,wl_wpa_gtk_rekey,wl_wpa_psk,wl_bss_maxassoc,wl_wme,lan_ifname,lan_ifnames,lan_proto,smart_connect_x,wan_proto,wan_sta,wan_ifnameX,mwan_num,t_features,wl_macmode,wl_maclist");%>
+//	<% nvram("wl_auth,wl_auth_mode,wl_ap_isolate,wl_bss_enabled,wl_channel,wl_closed,wl_corerev,wl_crypto,wl_hwaddr,wl_ifname,wl_key,wl_key1,wl_key2,wl_key3,wl_key4,wl_lazywds,wl_mode,wl_nband,wl_nbw_cap,wl_nctrlsb,wl_net_mode,wl_passphrase,wl_phytype,wl_radio,wl_radius_ipaddr,wl_radius_key,wl_radius_port,wl_security_mode,wl_ssid,wl_vifs,wl_wds,wl_wds_enable,wl_wep_bit,wl_wpa_gtk_rekey,wl_wpa_psk,wl_bss_maxassoc,wl_wme,lan_ifname,lan_ifnames,lan_proto,lan_ipaddr,lan_dhcp,smart_connect_x,wan_proto,wan_sta,wan_ifnameX,mwan_num,t_features,wl_macmode,wl_maclist");%>
 
 var cprefix = 'advanced_wlanvifs';
 var vifs_possible = [];
@@ -901,7 +901,7 @@ REMOVE-END */
 					return vif[2] == u && vif[3] > 0 && E('_f_wl'+vif[0]+'_radio').checked;
 				});
 				clients.push({mode: wmode, physical: String(u).indexOf('.') < 0, bridge: nvram[prefix+'_ifname'] || '',
-				              secondary: bridge != 0, dhcp: nvram[prefix+'_proto'] == 'dhcp', hasVifs: hasVifs, field: b});
+				              ip: nvram[prefix+'_ipaddr'], autoIP: nvram[prefix+'_dhcp'] == '1', secondary: bridge != 0, dhcp: nvram[prefix+'_proto'] == 'dhcp', hasVifs: hasVifs, field: b});
 			}
 			if (a.value == 'n-only') {
 				ferror.set(a, 'N-only is not supported in wireless client modes, use Auto.', quiet || !ok);

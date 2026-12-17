@@ -1506,10 +1506,12 @@ static void setup_listeners(int do_ipv6)
 			if (i == 0)
 				primary_web = mgmt_index != 0;
 			if (!mgmt_index) {
-				if (!i || strcmp(bridge_nvram_get(i, "dhcp", key, sizeof(key)), "1") ||
-				    strcmp(ipaddr[i], "0.0.0.0"))
+				if ((!i && (get_wan_proto() == WP_DISABLED || !nvram_get_int("lan_dhcp"))) ||
+				    (i && (strcmp(bridge_nvram_get(i, "dhcp", key, sizeof(key)), "1") ||
+				    strcmp(ipaddr[i], "0.0.0.0"))))
 					continue;
 				iface = bridge_nvram_get(i, "ifname", key, sizeof(key));
+				if (!i) primary_web = 1;
 			}
 			ip = getifaddr((char *)iface, AF_INET, 0);
 			strlcpy(ipaddr[i], ip ? ip : "", sizeof(ipaddr[i]));

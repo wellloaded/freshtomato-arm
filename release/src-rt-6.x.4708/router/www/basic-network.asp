@@ -60,7 +60,7 @@ function lanHasWirelessBridge(bridge, webOnly) {
 }
 
 function primaryLanAutoIP() {
-	return E('_wan_proto').value == 'disabled' &&
+	return (E('_wan_proto').value == 'disabled' || lanHasWirelessBridge(0)) &&
 	       lg.getAllData().some(function(row) { return row[0] == 0 && row[8] == 1; });
 }
 
@@ -270,12 +270,16 @@ lg.verifyFields = function(row, quiet) {
 	var bridge = f[0].value;
 	var wirelessBridge = lanHasWirelessBridge(bridge);
 	if (f[2].value == '') {
-		if (bridge == 0 && E('_wan_proto').value != 'disabled') {
+		if (bridge == 0 && E('_wan_proto').value != 'disabled' && !wirelessBridge) {
 			ferror.set(f[2], 'Enter an IP address when WAN is enabled.', quiet);
 			ok = 0;
 		}
 		else
 			ferror.clear(f[2]);
+	}
+	else if (bridge == 0 && wirelessBridge && f[2].value == '0.0.0.0') {
+		ferror.set(f[2], 'LAN0 (br0) needs a management IP. Enter a static IP or leave the field empty for DHCP.', quiet);
+		ok = 0;
 	}
 	else if (!v_ip(f[2], quiet || !ok))
 		ok = 0;
@@ -1566,7 +1570,7 @@ REMOVE-END */
 			return iface[2] == u && iface[3] > 0 && nvram['wl'+iface[1]+'_bss_enabled'] == '1';
 		});
 		clients.push({mode: b.value, physical: true, bridge: members.length == 1 ? 'br'+members[0][0] : '',
-		              secondary: members.length == 1 && members[0][0] != 0, dhcp: members.length == 1 && members[0][4] == 1, hasVifs: hasVifs, field: b});
+		              ip: members.length == 1 ? members[0][2] : '', autoIP: members.length == 1 && members[0][8] == 1, secondary: members.length == 1 && members[0][0] != 0, dhcp: members.length == 1 && members[0][4] == 1, hasVifs: hasVifs, field: b});
 	}
 	if (!verifyWirelessClients(clients, E('_wan_proto').value != 'disabled', quiet || !ok,
 	    E('_f_smart_connect_x') && E('_f_smart_connect_x').checked))
@@ -1972,7 +1976,7 @@ REMOVE-END */
 		pre_submit(s);
 
 	/* lan IP will be changed via DHCP Client soon (after restart) */
-	if (((fom.lan_dhcp.value == 1) || (nvram.lan_dhcp != fom.lan_dhcp.value)) && (fom.wan_proto.value == 'disabled') && !lanHasWirelessBridge(0, true)) {
+	if (((fom.lan_dhcp.value == 1) || (nvram.lan_dhcp != fom.lan_dhcp.value)) && (fom.wan_proto.value == 'disabled') && !lanHasWirelessBridge(0)) {
 		if (fom.lan_dhcp.value == 1) { /* Case: turn On (new) OR already turned On */
 			fom.dhcp_moveip.value = 2; /* default lan IP 192.168.1.1 (waiting for DHCP Server Infos) - change IP to a.b.c.d */
 			form.submit(fom);

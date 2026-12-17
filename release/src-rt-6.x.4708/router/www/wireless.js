@@ -452,9 +452,9 @@ function verifyWirelessClients(clients, routed, quiet, steering) {
 		else if (client.hasVifs)
 			message = 'This wireless bridge radio has an enabled virtual interface. In Advanced / Virtual Wireless, disable its virtual interfaces and save, then configure this radio as a bridge.';
 		else if (!client.bridge)
-			message = 'Choose exactly one '+(routed ? 'secondary LAN (for example LAN1 / br1)' : 'LAN')+' for this radio under Advanced / VLAN > Wireless bridging, below the Ethernet VLAN table.';
-		else if (routed && !client.secondary)
-			message = 'This radio is on LAN0 (br0). Under Advanced / VLAN > Wireless bridging, move the radio itself to a secondary LAN (for example LAN1 / br1) and save.';
+			message = 'Choose exactly one LAN for this radio under Advanced / VLAN > Wireless bridging, below the Ethernet VLAN table.';
+		else if (!client.secondary && client.ip == '0.0.0.0' && !client.autoIP)
+			message = 'LAN0 (br0) needs a management IP. In Basic / Network, enter a static IP or leave the IP field empty for DHCP.';
 		else if (routed && client.dhcp)
 			message = 'This radio uses '+client.bridge+', where Tomato DHCP is enabled. In Basic / Network, edit that LAN, clear DHCP and save. The upstream network must provide DHCP.';
 		else if (bridges.indexOf(client.bridge) >= 0)
